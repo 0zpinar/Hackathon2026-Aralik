@@ -73,6 +73,10 @@ Geliştirirken arayüz için `cd web && npx vite` (5173) kullanılabilir; `/api`
 - **İkiz JSON sürüsü** aynı tohum, karıştırma ve bağlantıyla koşar; karşılaştırmayı adil tutmak için ikisine aynı olayları uygulayın (`/api/jam`, `/api/link`, demo sahneleri).
 - **Demo tohumu 17** sahnelerle birlikte seçildi. `demo.TIMELINE`'ı değiştirirseniz `demo.find_seed()` ile yeniden kontrol edin.
 
+## Devam eden iş
+
+- **ArduPilot SITL entegrasyonu:** kapsam, tasarım ve bitti ölçütleri [docs/sitl-entegrasyonu.md](docs/sitl-entegrasyonu.md) içinde. Varsayılan iç simülasyon ve deney sonuçları değişmemeli.
+
 ## Kurallar
 
 - **Arayüz metinleri ve yorumlar Türkçe.** Büyük harfe çevirirken `toLocaleUpperCase("tr")` kullanın (İ/I).
