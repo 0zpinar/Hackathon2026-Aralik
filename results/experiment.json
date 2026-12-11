@@ -1,0 +1,105 @@
+{
+  "seeds": 100,
+  "policies": {
+    "never_ask": "Hiç sormayan sürü",
+    "each_asks": "Her İHA ayrı soruyor",
+    "ours": "Konuşan İHA (önce sürü çözer, tek soru)"
+  },
+  "rows": {
+    "never_ask": {
+      "confirmed_true": {
+        "mean": 4.8,
+        "sd": 1.04
+      },
+      "confirmed_false": {
+        "mean": 0.84,
+        "sd": 0.86
+      },
+      "questions": {
+        "mean": 0,
+        "sd": 0.0
+      },
+      "t_done": {
+        "mean": 461.6,
+        "sd": 0.0
+      },
+      "msgs": {
+        "mean": 154,
+        "sd": 0.0
+      },
+      "bytes_air": {
+        "mean": 933,
+        "sd": 0.0
+      },
+      "bytes_json": {
+        "mean": 26371.57,
+        "sd": 2.33
+      }
+    },
+    "each_asks": {
+      "confirmed_true": {
+        "mean": 5.06,
+        "sd": 0.99
+      },
+      "confirmed_false": {
+        "mean": 0.82,
+        "sd": 0.77
+      },
+      "questions": {
+        "mean": 5.01,
+        "sd": 1.53
+      },
+      "t_done": {
+        "mean": 546.06,
+        "sd": 63.92
+      },
+      "msgs": {
+        "mean": 172.24,
+        "sd": 6.67
+      },
+      "bytes_air": {
+        "mean": 1064.88,
+        "sd": 49.64
+      },
+      "bytes_json": {
+        "mean": 29684.93,
+        "sd": 1226.29
+      }
+    },
+    "ours": {
+      "confirmed_true": {
+        "mean": 5.05,
+        "sd": 0.8
+      },
+      "confirmed_false": {
+        "mean": 0.83,
+        "sd": 0.78
+      },
+      "questions": {
+        "mean": 0.94,
+        "sd": 0.94
+      },
+      "t_done": {
+        "mean": 536.52,
+        "sd": 68.87
+      },
+      "msgs": {
+        "mean": 184.45,
+        "sd": 9.07
+      },
+      "bytes_air": {
+        "mean": 1161.24,
+        "sd": 67.88
+      },
+      "bytes_json": {
+        "mean": 31702.1,
+        "sd": 1605.45
+      }
+    }
+  },
+  "bench_ms_per_step": {
+    "5": 0.0,
+    "100": 0.01,
+    "1000": 0.93
+  }
+}

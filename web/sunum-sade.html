@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Konuşan İHA — Anlatım</title>
+</head>
+<body>
+<header class="top">
+  <a href="#hero" class="brand"><span>KONUŞAN</span><span>İHA</span></a>
+  <a class="pill" href="/sade">Canlı YKİ <span>→</span></a>
+</header>
+<div class="progress"><i id="prog"></i></div>
+
+<!-- 0 · AÇILIŞ -->
+<section id="hero" class="hero">
+  <canvas id="ink"></canvas>
+  <h1 class="title"><span class="l1">KONUŞAN</span><span class="l2">İHA</span></h1>
+  <div class="hero-foot">
+    <p>TULPAR ADVANCE-UP 2 · SENARYO B<br>AFETTE ARAMA-KURTARMA SÜRÜSÜ</p>
+    <p class="hint">Mürekkebi karıştırmak için imleci gezdirin. Daha fazlası için tıklayın.</p>
+    <p class="scroll">KAYDIR <span>↓</span></p>
+  </div>
+</section>
+
+<!-- 1 · MANİFESTO: kaydırdıkça kelimeler koyulaşır -->
+<div class="track" id="manifest" style="--h: 260vh">
+  <div class="stage center">
+    <p class="words" data-words>Afette telsiz kanalı dar ve kirlidir. Bizim sürümüz kanal kötüleşse de konuşmaya devam eden kısa bir dil konuşur, birbirini yardıma çağırır ve çözemediğini YKİ’ye tek bir soru olarak sorar.</p>
+  </div>
+</div>
+
+<!-- 2 · HİKÂYE: bir kazazede nasıl bulunur -->
+<div class="track" id="story" style="--h: 700vh">
+  <div class="stage split">
+    <div class="captions">
+      <span class="kicker">01 · Bir kazazede nasıl bulunur</span>
+      <div class="cap-list">
+        <div class="cap"><h2>Beş İHA alanı tarıyor.</h2><p>Her biri kendi şeridinde. Konuşmaları kısa: “bu hücre temiz”.</p></div>
+        <div class="cap"><h2>İHA-2 bir şey görüyor.</h2><p>C3’te zayıf bir işaret, güven %62. Tek başına emin olamıyor, yardım istiyor.</p></div>
+        <div class="cap"><h2>Yakındakiler teklif veriyor.</h2><p>“210 m uzaktayım”, “250 m uzaktayım”. Bataryası ve mesafesi en uygun olan kazanır.</p></div>
+        <div class="cap"><h2>Birlikte doğruluyorlar.</h2><p>İHA-1 gidiyor; iki ölçüm birleşince güven yükseliyor. C3’te kazazede var.</p></div>
+        <div class="cap accent"><h2>Sürü çözemezse sorar ve bekler.</h2><p>H8’de bir tespit daha var, ama yakında boş İHA yok. Sürü YKİ’ye tek bir soru soruyor; operatör karar verene kadar senaryo duruyor.</p></div>
+        <div class="cap"><h2>Cevap telsizden bir cümle olur.</h2><p>Operatör “gönderin” der; aracı bunu <code>Y&gt;U3 GO @H8</code> cümlesine çevirir. İHA-3 gider, doğrular.</p></div>
+      </div>
+      <div class="steps" id="steps"></div>
+    </div>
+    <div class="scene-box">
+      <svg id="scene" viewBox="0 0 600 640" aria-label="Sürü haritası"></svg>
+      <div id="bubbles"></div>
+      <div class="ask" id="ask">
+        <small>Sürü soruyor · senaryo durdu</small>
+        <p>H8’i doğrulamak için taramayı bölüp bir İHA gönderelim mi?</p>
+        <div><span class="opt yes">Evet, gönderin</span><span class="opt">Taramaya devam</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 3 · DİL: JSON → cümle → bitler -->
+<div class="track" id="lang" style="--h: 420vh">
+  <div class="stage center col">
+    <span class="kicker">02 · Aynı mesaj, üç biçim</span>
+    <div class="lang-count"><b id="bytes">165</b><span>bayt</span></div>
+    <div class="lang-label" id="langLabel">JSON olarak</div>
+    <div class="lang-box">
+      <pre id="json"></pre>
+      <div id="tsg" class="tsg"></div>
+      <div id="bits" class="bits"></div>
+    </div>
+    <p class="lang-note" id="langNote">Bir İHA’nın “C3’te olası kazazede, yardım lazım” mesajı. Telsizde her bayt zaman demek.</p>
+  </div>
+</div>
+
+<!-- 4 · KANAL: karıştırma arttıkça dil küçülür -->
+<div class="track" id="chan" style="--h: 420vh">
+  <canvas id="noise"></canvas>
+  <div class="stage center col">
+    <span class="kicker">03 · Kanal kötüleşince</span>
+    <div class="jam"><b id="jamV">%0</b><span>karıştırma</span></div>
+    <div class="dialect" id="dialect">TAM GRAMER</div>
+    <code class="sentence" id="sentence">U5&gt;* IF bat&gt;30 &amp; dist&lt;700 THEN BID @K7 [pri=1 ttl=60]</code>
+    <div class="meters">
+      <div class="meter"><span>JSON konuşan sürü · mesaj teslimi</span><div class="m"><i id="mJ"></i></div><b id="vJ">%81</b></div>
+      <div class="meter ours"><span>Gramerle konuşan sürü · mesaj teslimi</span><div class="m"><i id="mT"></i></div><b id="vT">%83</b></div>
+    </div>
+    <p class="fine">30 senaryo ortalaması, simülasyon. %85’te JSON sürüsünün 30 görevinden 27’si bitmedi; gramer sürüsünde 0.</p>
+  </div>
+</div>
+
+<!-- 5 · SORU SAYISI -->
+<div class="track" id="ask2" style="--h: 260vh">
+  <div class="stage center col">
+    <span class="kicker">04 · Operatörü boğmadan</span>
+    <h2 class="big">Aynı başarı, <em>beş kat</em> az soru.</h2>
+    <div class="qcols">
+      <div class="qcol"><div class="dots" id="dotsA"></div><b id="nA">0.0</b><span>Her İHA ayrı sorarsa<br>görev başına soru · 5.06 kazazede</span></div>
+      <div class="qcol ours"><div class="dots" id="dotsB"></div><b id="nB">0.0</b><span>Konuşan İHA<br>görev başına soru · 5.05 kazazede</span></div>
+    </div>
+    <p class="fine">100 senaryo, simüle operatör (soru başına 15 sn). Yanlış onay sayısında fark yok (0.83 / 0.82).</p>
+  </div>
+</div>
+
+<!-- 6 · MİMARİ -->
+<div class="track" id="arch" style="--h: 300vh">
+  <div class="stage center col">
+    <span class="kicker">05 · İçinde ne var</span>
+    <div class="layers">
+      <div class="layer" data-i="0"><small>Rust çekirdek</small><b>Simülasyon, gramer, bit paketleme, hata düzeltme, karıştırılmış kanal</b><em>1000 İHA → 0.93 ms / adım</em></div>
+      <div class="layer" data-i="1"><small>Python</small><b>Aracı (LangGraph): YKİ’ye sor, bekle, uygula</b><em>Yerel model · Qwen3 4B</em></div>
+      <div class="layer" data-i="2"><small>Arayüz</small><b>Harita, konuşma baloncukları, karar kartı</b><em>İnternetsiz çalışır</em></div>
+    </div>
+  </div>
+</div>
+
+<!-- 7 · SINIRLAR + KAPANIŞ -->
+<section class="plain" id="limits">
+  <span class="kicker reveal">06 · Dürüst olalım</span>
+  <div class="lims">
+    <div class="reveal"><h3>Bugün</h3><p>Kanal analitik bir model. Tespit soyut bir güven değeri. Tek bölge, beş İHA. Hepsi simülasyon.</p></div>
+    <div class="reveal"><h3>Sonra</h3><p>MAVLink zarfı, gerçek telsizle ölçüm, çekirdeğin İHA üstünde çalışması, AFAD ekipleriyle senaryo doğrulaması.</p></div>
+    <div class="reveal"><h3>Literatür</h3><p>En yakın çalışma Bologna Üniv. (arXiv 2610.01569). Fark: biçimsel dil, karıştırmaya dayanıklılık, YKİ’ye tek soru. “Dünyada ilk” demiyoruz.</p></div>
+  </div>
+</section>
+
+<section class="hero end" id="end">
+  <h1 class="title small reveal"><span class="l1">SORULARINIZI</span><span class="l2">BEKLİYORUZ</span></h1>
+  <div class="cta reveal">
+    <button class="pill dark" id="demoBtn">Canlı demoyu başlat <span>→</span></button>
+    <a class="pill" href="/sunum">Ayrıntılı sunum</a>
+  </div>
+  <p class="credit reveal">[Takım adı] · Alper · Ahmet · Hasan · [repo bağlantısı]</p>
+</section>
+
+<script type="module" src="/src/sunum-sade.ts"></script>
+</body>
+</html>

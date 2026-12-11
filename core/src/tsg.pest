@@ -1,0 +1,53 @@
+// TSG — Taktik Sürü Grameri (PEG / EBNF)
+// Her telsiz mesajı tek bir cümledir:   gönderen>alıcı  gövde  [meta]
+//   U2>* HELP @K7 conf=55
+//   U5>* IF bat>30 & dist<700 THEN BID @K7 [pri=1 ttl=60]
+//   Y>U3 GO @B5
+// Her fiilin alabileceği yer ve argüman gramerde sabittir (tip denetimi gramerde).
+
+WHITESPACE = _{ " " }
+
+sentence = { SOI ~ header ~ body ~ meta? ~ EOI }
+
+header = ${ src ~ ">" ~ dst }
+src    =  { gcs | drone }
+dst    =  { all | gcs | drone }
+all    =  { "*" }
+gcs    =  { "Y" }
+drone  = @{ "U" ~ ASCII_DIGIT{1,2} }
+
+body = { cond | act }
+cond = { "IF" ~ test ~ "THEN" ~ act ~ ("ELSE" ~ act)? }
+test = { pred ~ (logic ~ pred)? }
+logic = { "&" | "|" }
+pred  = ${ var ~ cmp ~ int }
+var   =  { "snr" | "bat" | "dist" | "conf" }
+cmp   =  { "<" | ">" }
+
+act = { help | bid | go | confirm | reject | clear | lowbat | handoff | escalate | relay | rtl | scan }
+help     = { "HELP"     ~ loc ~ a_conf? }
+bid      = { "BID"      ~ loc ~ a_dist? }
+go       = { "GO"       ~ loc }
+confirm  = { "CONFIRM"  ~ loc ~ a_conf? }
+reject   = { "REJECT"   ~ loc ~ a_conf? }
+clear    = { "CLEAR"    ~ loc }
+lowbat   = { "LOWBAT"   ~ a_bat? }
+handoff  = { "HANDOFF"  ~ loc ~ a_conf? }
+escalate = { "ESCALATE" ~ loc ~ a_conf? }
+relay    = { "RELAY"    ~ a_alt? }
+rtl      = { "RTL" }
+scan     = { "SCAN"     ~ loc }
+
+loc  = ${ "@" ~ cell }
+cell = @{ 'A'..'L' ~ ("12" | "11" | "10" | ASCII_NONZERO_DIGIT) }
+
+a_conf = ${ "conf=" ~ int }
+a_dist = ${ "dist=" ~ int }
+a_bat  = ${ "bat=" ~ int }
+a_alt  = ${ "alt=" ~ int }
+
+meta = { "[" ~ pri ~ ttl? ~ "]" }
+pri  = ${ "pri=" ~ ASCII_DIGIT }
+ttl  = ${ "ttl=" ~ int }
+
+int = @{ "-"? ~ ASCII_DIGIT+ }
