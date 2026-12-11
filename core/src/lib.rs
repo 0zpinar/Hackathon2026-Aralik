@@ -45,15 +45,36 @@ mod py {
     #[pymethods]
     impl PyWorld {
         #[new]
-        #[pyo3(signature = (seed=7, policy="ours", n_drones=5, auto_operator=false, emit_events=true, wire="grammar", jam=0.0))]
-        fn new(seed: u64, policy: &str, n_drones: usize, auto_operator: bool, emit_events: bool, wire: &str, jam: f64) -> PyResult<Self> {
+        #[pyo3(signature = (seed=7, policy="ours", n_drones=5, auto_operator=false, emit_events=true, wire="grammar", jam=0.0, external_motion=false))]
+        fn new(
+            seed: u64,
+            policy: &str,
+            n_drones: usize,
+            auto_operator: bool,
+            emit_events: bool,
+            wire: &str,
+            jam: f64,
+            external_motion: bool,
+        ) -> PyResult<Self> {
             let policy = Policy::parse(policy).ok_or_else(|| PyValueError::new_err("policy: ours|never_ask|each_asks"))?;
-            let wire = Wire::parse(wire).ok_or_else(|| PyValueError::new_err("wire: grammar|json|raw"))?;
+            let wire = Wire::parse(wire).ok_or_else(|| {
+                PyValueError::new_err("wire: grammar|json|mavlink|protobuf|flatbuffers|ros2|msp|raw")
+            })?;
             if wire == Wire::Grammar && n_drones > 16 {
                 return Err(PyValueError::new_err("TSG İHA numarası 4 bit: en fazla 16 İHA"));
             }
             Ok(PyWorld {
-                w: World::new(Config { seed, policy, n_drones, auto_operator, emit_events, wire, jam, ..Config::default() }),
+                w: World::new(Config {
+                    seed,
+                    policy,
+                    n_drones,
+                    auto_operator,
+                    emit_events,
+                    wire,
+                    jam,
+                    external_motion,
+                    ..Config::default()
+                }),
             })
         }
         /// `n` kez `dt` saniyelik adım.
@@ -70,6 +91,13 @@ mod py {
         }
         fn truth(&self) -> String {
             self.w.truth().to_string()
+        }
+        fn targets(&self) -> String {
+            self.w.targets().to_string()
+        }
+        fn set_telemetry(&mut self, data: &str) -> PyResult<()> {
+            let v: serde_json::Value = serde_json::from_str(data).map_err(|e| PyValueError::new_err(e.to_string()))?;
+            self.w.set_telemetry(&v).map_err(PyValueError::new_err)
         }
         fn take_events(&mut self) -> String {
             serde_json::Value::from(self.w.take_events()).to_string()
@@ -106,9 +134,17 @@ mod py {
                     "tunnel_hex": tun.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")})
             })
             .collect();
+        let protocols: Vec<serde_json::Value> = ["json", "mavlink", "protobuf", "flatbuffers", "ros2", "msp"]
+            .iter()
+            .map(|&p| {
+                let (b, msg, hx) = tsg::encode_standard_protocol(p, &s, 1, 12.5);
+                serde_json::json!({"proto": p, "bytes": b.len(), "bits": b.len() * 8, "wire_msg": msg, "hex": hx})
+            })
+            .collect();
         Ok(serde_json::json!({
             "text": s.to_string(), "tr": tsg::turkish(&s), "ast": tsg::tree(&s), "safety": safety,
-            "json_bytes": tsg::to_json_msg(&s, 1, 0.0).len(), "json": tsg::to_json_msg(&s, 1, 0.0), "dialects": dialects,
+            "json_bytes": tsg::to_json_msg(&s, 1, 0.0).len(), "json": tsg::to_json_msg(&s, 1, 0.0),
+            "dialects": dialects, "protocols": protocols,
         })
         .to_string())
     }

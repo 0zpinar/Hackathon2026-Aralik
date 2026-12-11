@@ -26,12 +26,17 @@ pub enum Policy {
     EachAsks,
 }
 
-/// Telsizde ne konuşuluyor: TSG (gramer + bit paketleme), aynı cümlenin JSON'u, ya da ölçüm dışı (kıyaslama).
+/// Telsizde ne konuşuluyor: TSG (gramer + bit paketleme), standart protokoller ya da ölçüm dışı (kıyaslama).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wire {
     Grammar,
     Json,
+    Mavlink,
+    Protobuf,
+    Flatbuffers,
+    Ros2,
+    Msp,
     Raw,
 }
 
@@ -40,8 +45,25 @@ impl Wire {
         match s {
             "grammar" => Some(Wire::Grammar),
             "json" => Some(Wire::Json),
+            "mavlink" | "mavlink_v2" => Some(Wire::Mavlink),
+            "protobuf" | "cbor" | "protobuf_cbor" => Some(Wire::Protobuf),
+            "flatbuffers" => Some(Wire::Flatbuffers),
+            "ros2" | "dds" | "cdr" => Some(Wire::Ros2),
+            "msp" => Some(Wire::Msp),
             "raw" => Some(Wire::Raw),
             _ => None,
+        }
+    }
+
+    pub fn std_key(self) -> Option<&'static str> {
+        match self {
+            Wire::Json => Some("json"),
+            Wire::Mavlink => Some("mavlink"),
+            Wire::Protobuf => Some("protobuf"),
+            Wire::Flatbuffers => Some("flatbuffers"),
+            Wire::Ros2 => Some("ros2"),
+            Wire::Msp => Some("msp"),
+            Wire::Grammar | Wire::Raw => None,
         }
     }
 }
@@ -82,6 +104,8 @@ pub struct Config {
     pub jam: f64,
     /// Kanalda bu kadar bekleyen mesaj gönderilmeden düşer (sn).
     pub ttl: f64,
+    /// Dış hareket (ArduPilot SITL): true ise konumu Rust ilerletmez, `set_telemetry` ile dışarıdan alır.
+    pub external_motion: bool,
 }
 
 impl Default for Config {
@@ -109,6 +133,7 @@ impl Default for Config {
             wire: Wire::Grammar,
             jam: 0.0,
             ttl: 20.0,
+            external_motion: false,
         }
     }
 }
@@ -126,6 +151,7 @@ pub enum DState {
 #[derive(Clone, Debug)]
 pub struct Drone {
     pub pos: (f64, f64),
+    pub target: Option<(f64, f64)>,
     pub battery: f64,
     pub state: DState,
     pub path: VecDeque<usize>,
@@ -295,6 +321,7 @@ impl World {
                 let battery = if cfg.low_battery_drone == Some(i) { 27.0 } else { 100.0 };
                 Drone {
                     pos: (gcs_pos.0 + 8.0 * i as f64, gcs_pos.1),
+                    target: None,
                     battery,
                     state: DState::Scanning,
                     path,
@@ -469,12 +496,14 @@ impl World {
     fn move_drones(&mut self, dt: f64) {
         for i in 0..self.drones.len() {
             if !self.drones[i].flying() {
+                self.drones[i].target = None;
                 continue;
             }
             self.drones[i].battery -= 0.05 * dt;
             if self.drones[i].battery <= 0.0 {
                 self.drones[i].battery = 0.0;
                 self.drones[i].state = DState::Crashed;
+                self.drones[i].target = None;
                 continue;
             }
             // Batarya krizi → duyur, görevi devret, üsse dön.
@@ -536,13 +565,20 @@ impl World {
                 }
             };
 
+            self.drones[i].target = Some(target);
             let p = self.drones[i].pos;
             let d = dist(p, target);
             let stepm = self.cfg.speed * dt;
-            if d <= stepm.max(3.0) {
-                self.drones[i].pos = target;
+            let arrive_r = if self.cfg.external_motion { 5.0 } else { stepm.max(3.0) };
+            if d <= arrive_r {
+                if !self.cfg.external_motion {
+                    self.drones[i].pos = target;
+                }
                 match self.drones[i].state {
-                    DState::Returning => self.drones[i].state = DState::Landed,
+                    DState::Returning => {
+                        self.drones[i].state = DState::Landed;
+                        self.drones[i].target = None;
+                    }
                     DState::Scanning => {
                         let Some(c) = self.drones[i].path.pop_front() else { continue }; // bekleme noktası
                         let fresh = !self.covered[c];
@@ -554,7 +590,7 @@ impl World {
                     }
                     _ => {}
                 }
-            } else {
+            } else if !self.cfg.external_motion {
                 self.drones[i].pos = (p.0 + (target.0 - p.0) / d * stepm, p.1 + (target.1 - p.1) / d * stepm);
             }
         }
@@ -816,6 +852,7 @@ impl World {
                         json!({
                             "payload_bits": nbits, "payload_bytes": payload.len(), "fields": fields,
                             "hex": hex(&f), "ast": tsg::tree(&decoded), "full": o.s.to_string(),
+                            "wire_msg": decoded.to_string(), "proto": "grammar",
                             "tunnel_hex": hex(&tun), "tunnel_bytes": tun.len(),
                         })
                     } else {
@@ -833,8 +870,26 @@ impl World {
                     }
                     (decoded, Some(d), lossy, f.len(), d.ecc() / 2, info)
                 }
-                Wire::Json => (o.s.clone(), None, false, json_len + 1, 0, Value::Null),
                 Wire::Raw => (o.s.clone(), None, false, 0, 0, Value::Null),
+                w => {
+                    let key = w.std_key().unwrap_or("json");
+                    let (frame_len, info) = if w == Wire::Json && !self.cfg.emit_events {
+                        (json_len + 1, Value::Null)
+                    } else {
+                        let (bytes, wire_msg, hx) = tsg::encode_standard_protocol(key, &o.s, o.id, o.t);
+                        let flen = if w == Wire::Json { json_len + 1 } else { bytes.len() };
+                        let inf = if self.cfg.emit_events {
+                            json!({
+                                "payload_bits": flen * 8, "payload_bytes": flen,
+                                "hex": hx, "wire_msg": wire_msg, "proto": key, "full": o.s.to_string(),
+                            })
+                        } else {
+                            Value::Null
+                        };
+                        (flen, inf)
+                    };
+                    (o.s.clone(), None, false, frame_len, 0, info)
+                }
             };
             let airtime = frame_len as f64 * 8.0 / self.channel.rate_bps();
             let start = self.t.max(self.chan_free);
@@ -843,7 +898,15 @@ impl World {
             if start + airtime - o.t > ttl {
                 // Kanal sırası çok uzun: mesaj yayına giremeden ömrü doldu.
                 self.ttl_dropped += 1;
-                let info = json!({"dialect": dialect, "frame_bytes": frame_len, "json_bytes": json_len});
+                let mut info = info;
+                if let Value::Object(m) = &mut info {
+                    m.insert("dialect".into(), json!(dialect));
+                    m.insert("frame_bytes".into(), json!(frame_len));
+                    m.insert("json_bytes".into(), json!(json_len));
+                    m.insert("airtime".into(), json!(airtime));
+                } else {
+                    info = json!({"dialect": dialect, "frame_bytes": frame_len, "json_bytes": json_len, "airtime": airtime});
+                }
                 self.push_msg_event(&o, Some(&s), &[], "ttl", start + airtime - o.t, info);
                 continue;
             }
@@ -1276,6 +1339,65 @@ impl World {
         json!(self.targets.iter().map(|t| json!({"x": t.pos.0, "y": t.pos.1, "victim": t.victim})).collect::<Vec<_>>())
     }
 
+    /// SITL köprüsü için İHA'nın şu anki hedef noktası (metre, yerel düzlem).
+    pub fn current_target(&self, i: usize) -> Option<(f64, f64)> {
+        let dr = self.drones.get(i)?;
+        if !dr.flying() {
+            return None;
+        }
+        if let Some(t) = dr.target {
+            return Some(t);
+        }
+        match dr.state {
+            DState::Returning => Some(self.gcs_pos),
+            DState::Verifying => dr.task.map(|d| self.dets[d].pos),
+            DState::Scanning => Some(match dr.path.front() {
+                Some(c) => self.cell_center(*c),
+                None => (self.gcs_pos.0 + 150.0 + 25.0 * i as f64, self.gcs_pos.1 + 150.0),
+            }),
+            DState::Landed | DState::Crashed => None,
+        }
+    }
+
+    /// SITL köprüsü: her İHA'nın hedefi `[{id, x, y, alt, state}]` (Landed/Crashed için x/y null; irtifa 30 + 5n m).
+    pub fn targets(&self) -> Value {
+        json!(self
+            .drones
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let alt = 30.0 + 5.0 * i as f64;
+                match self.current_target(i) {
+                    Some((x, y)) => json!({"id": i, "x": x, "y": y, "alt": alt, "state": d.state}),
+                    None => json!({"id": i, "x": Value::Null, "y": Value::Null, "alt": 0.0, "state": d.state}),
+                }
+            })
+            .collect::<Vec<_>>())
+    }
+
+    /// SITL köprüsü: dışarıdan gelen konum ve isteğe bağlı batarya / kaza durumunu uygular.
+    pub fn set_telemetry(&mut self, items: &Value) -> Result<(), String> {
+        let arr = items.as_array().ok_or("telemetri JSON dizisi olmalı")?;
+        for item in arr {
+            let Some(id) = item["id"].as_u64().map(|v| v as usize) else { continue };
+            if id >= self.drones.len() {
+                continue;
+            }
+            if item["crashed"].as_bool() == Some(true) {
+                self.drones[id].state = DState::Crashed;
+                self.drones[id].target = None;
+                continue;
+            }
+            if let (Some(x), Some(y)) = (item["x"].as_f64(), item["y"].as_f64()) {
+                self.drones[id].pos = (x, y);
+            }
+            if let Some(b) = item.get("battery").and_then(|v| v.as_f64()) {
+                self.drones[id].battery = b.clamp(0.0, 100.0);
+            }
+        }
+        Ok(())
+    }
+
     pub fn run_to_end(&mut self, dt: f64) -> Value {
         while !self.done {
             self.step(dt);
@@ -1347,5 +1469,37 @@ mod tests {
             }
         }
         assert!(saw_low);
+    }
+
+    #[test]
+    fn external_motion_uses_sitl_telemetry_and_handles_crash() {
+        let mut w = World::new(Config { external_motion: true, ..Config::default() });
+        let p0 = w.drones[0].pos;
+        w.step(0.5);
+        // Dış hareket açıkken Rust kendi kendine konumu ilerletmemeli.
+        assert_eq!(w.drones[0].pos, p0);
+        let tgts = w.targets();
+        let (tx, ty) = (tgts[0]["x"].as_f64().unwrap(), tgts[0]["y"].as_f64().unwrap());
+        assert_eq!(tgts[0]["alt"].as_f64().unwrap(), 30.0);
+        assert_eq!(tgts[2]["alt"].as_f64().unwrap(), 40.0);
+        // SITL İHA-1'i ilk hedefe 4 m yaklaştırdığında hücre taranmış sayılmalı (~5 m varış eşiği).
+        w.set_telemetry(&json!([{"id": 0, "x": tx - 3.0, "y": ty}, {"id": 3, "crashed": true}])).unwrap();
+        w.step(0.1);
+        assert!(w.covered.iter().any(|c| *c), "varışta hücre taranmış olmalı");
+        assert_eq!(w.drones[3].state, DState::Crashed);
+        assert!(w.targets()[3]["x"].is_null());
+    }
+
+    #[test]
+    fn all_standard_protocols_degrade_under_heavy_jamming_vs_grammar() {
+        let run = |wire, jam| {
+            let mut w = World::new(Config { wire, jam, seed: 17, auto_operator: true, emit_events: false, ..Config::default() });
+            w.run_to_end(0.2)["delivery_rate"].as_f64().unwrap()
+        };
+        let g = run(Wire::Grammar, 0.85);
+        for w in [Wire::Json, Wire::Mavlink, Wire::Protobuf, Wire::Flatbuffers, Wire::Ros2, Wire::Msp] {
+            let r = run(w, 0.85);
+            assert!(g > r + 0.35, "{w:?} rate={r} vs grammar={g}");
+        }
     }
 }

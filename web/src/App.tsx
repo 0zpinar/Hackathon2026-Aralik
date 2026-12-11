@@ -13,7 +13,7 @@ export type Det = { id: number; x: number; y: number; cell: string; status: stri
 export type Metrics = {
   policy: string; t: number; victims_total: number; confirmed_true: number; confirmed_false: number; pending: number;
   questions: number; msgs: number; bytes_air: number; bytes_json: number; bytes_tr: number; coverage: number; done: boolean;
-  delivery_rate: number; mean_latency: number; ttl_dropped: number; lost: number; queue: number; sent: number;
+  delivery_rate: number; mean_latency: number; ttl_dropped: number; lost: number; queue: number; sent: number; delivered: number;
   dialects: { tam: number; taktik: number; acil: number }; lossy: number; t_done: number | null;
 };
 export type WorldState = {
@@ -29,16 +29,21 @@ export type MsgEv = {
   type: "msg"; id: number; t: number; t0: number; text: string; tr: string; verb: string; from: number; dst: string;
   recv: number[]; status: "ok" | "lost" | "ttl" | "no_link" | "rx_reject"; tunnel_hex?: string; tunnel_bytes?: number; reason?: string; lat: number; dialect?: Dialect | null; frame_bytes?: number;
   json_bytes?: number; payload_bits?: number; payload_bytes?: number; fields?: Field[]; hex?: string; ast?: TreeNode;
-  full?: string; lossy?: boolean; airtime?: number;
+  full?: string; lossy?: boolean; airtime?: number; wire_msg?: string; proto?: string;
 };
 export type Note = { t: number; text: string; kind: string };
 export type Report = { t: number; text: string; source: string };
+export type SitlDroneInfo = { id: number; port: number; mode: string; armed: boolean; alt: number; connected: boolean; ready: boolean; crashed: boolean };
+export type SitlStatus = { enabled: boolean; mode: string; attach?: boolean; speedup?: number; ready?: boolean; drones?: SitlDroneInfo[] };
 export type Snapshot = {
   type: "state"; state: WorldState; events: any[]; questions: Question[]; twin: Metrics; grammar?: string;
-  running: boolean; speed: number; policy: string;
+  twin_state?: WorldState; twin_proto?: string; twin_events?: MsgEv[]; twin_log?: MsgEv[];
+  last_msg?: MsgEv | null; twin_last_msg?: MsgEv | null; sitl?: SitlStatus; protocols?: any;
+  running: boolean; speed: number; seed?: number; policy: string;
   demo?: boolean; scene?: { title: string; text: string; i: number; n: number } | null;
   llm: { model: string; latency_s: number | null; error: string | null; busy: string[] };
-  origin: { lat: number; lon: number }; log?: MsgEv[]; reports?: Report[]; notes?: Note[]; truth?: { x: number; y: number; victim: boolean }[];
+  origin: { lat: number; lon: number }; log?: MsgEv[]; reports?: Report[]; notes?: Note[];
+  truth?: { x: number; y: number; victim: boolean }[]; twin_truth?: { x: number; y: number; victim: boolean }[];
 };
 
 type Tab = "sohbet" | "rontgen" | "kanal" | "araci" | "gramer" | "deney";
@@ -333,6 +338,8 @@ export default function App() {
           <button className={"primary" + (snap?.demo ? " on" : "")} onClick={() => post("/api/demo", {})}>Demo senaryosu</button>
         </div>
         <div className="status">
+          <a href="/" style={{ color: C.teal, textDecoration: "none", marginRight: 8 }}>← İKİLİ DEMO</a>
+          {snap?.sitl?.enabled && <><span style={{ color: C.lime }}>● ARDUPILOT SITL</span><span className="sep" /></>}
           <span className={connected ? "dot ok" : "dot"} />{connected ? "BAĞLI" : "BAĞLANTI YOK"}
           <span className="sep" />
           LLM {snap?.llm.model}
@@ -419,7 +426,10 @@ export default function App() {
                     <div key={d.id} className="drow">
                       <i style={{ background: DRONE_COLORS[d.id % DRONE_COLORS.length] }} />
                       <b>İHA-{d.id + 1}</b>
-                      <span className={"st " + d.state}>{STATE_TR[d.state]}{d.task != null ? ` (${st.dets[d.task]?.cell})` : ""}</span>
+                      <span className={"st " + d.state}>
+                        {STATE_TR[d.state]}{d.task != null ? ` (${st.dets[d.task]?.cell})` : ""}
+                        {snap?.sitl?.drones?.[d.id] ? ` · ${snap.sitl.drones[d.id].mode}` : ""}
+                      </span>
                       <span className="batt"><span style={{ width: `${d.battery}%`, background: d.battery < 20 ? C.red : d.battery < 40 ? C.amber : "linear-gradient(90deg,#9ac431,#4fc0c8)" }} /></span>
                     </div>
                   ))}

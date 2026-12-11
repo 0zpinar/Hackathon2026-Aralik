@@ -60,3 +60,34 @@ def test_world_accepts_mediator_actions():
     assert out["text"] == "Y>U2 RTL"
     w.apply(json.dumps({"type": "link", "up": False}))
     assert json.loads(w.state())["gcs"]["link"] is False
+
+
+def test_sitl_projection_and_external_motion_bridge():
+    import sitl
+
+    origin = {"lat": 36.1985, "lon": 36.1525}
+    lat, lon = sitl.meters_to_latlon(origin, 250.0, -30.0)
+    x, y = sitl.latlon_to_meters(origin, lat, lon)
+    assert abs(x - 250.0) < 0.01 and abs(y - (-30.0)) < 0.01
+    assert [sitl.cruise_alt_m(i) for i in range(5)] == [30.0, 35.0, 40.0, 45.0, 50.0]
+
+    w = swarm_core.World(seed=17, external_motion=True)
+    tgts = json.loads(w.targets())
+    assert len(tgts) == 5 and tgts[0]["x"] is not None
+    w.set_telemetry(json.dumps([{"id": 0, "x": tgts[0]["x"], "y": tgts[0]["y"]}, {"id": 4, "crashed": True}]))
+    w.step(0.1, 1)
+    st = json.loads(w.state())
+    assert len(st["covered"]) >= 1
+    assert st["drones"][4]["state"] == "crashed"
+
+
+def test_protocols_summary_includes_all_six_protocols():
+    import protocols
+
+    summary = protocols.get_protocols_summary()
+    ids = [p["id"] for p in summary["protocols"]]
+    assert ids == ["json", "mavlink", "protobuf", "flatbuffers", "ros2", "msp"]
+    for p in summary["protocols"]:
+        assert p["sample_bytes"] > summary["ours"]["tam_bytes"]
+        assert p["stats_by_noise"]["85"]["loss_pct"] > summary["ours"]["stats_by_noise"]["85"]["loss_pct"]
+

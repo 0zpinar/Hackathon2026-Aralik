@@ -70,7 +70,8 @@ Geliştirirken arayüz için `cd web && npx vite` (5173) kullanılabilir; `/api`
 - **Reed-Solomon 2/4/6 bayt ölçümle seçildi;** 2/6/8 A/B'de daha kötü çıktı. Değiştirecekseniz `experiment_ab.py` ile ölçün.
 - **Havada MAVLink başlığı yok.** `mavlink_tunnel` yalnız İHA içi UART köprüsü içindir; pymavlink başvuru çerçevesiyle test edilir.
 - **YKİ cevapları da telsizden cümle olarak gider** (`Y>U3 GO @L3` gibi); doğrudan dünya durumunu değiştirmeyin.
-- **İkiz JSON sürüsü** aynı tohum, karıştırma ve bağlantıyla koşar; karşılaştırmayı adil tutmak için ikisine aynı olayları uygulayın (`/api/jam`, `/api/link`, demo sahneleri).
+- **İkiz (standart protokol) sürüsü** aynı tohum, karıştırma ve bağlantıyla koşar (`json`, `mavlink`, `protobuf`, `flatbuffers`, `ros2`, `msp`); karşılaştırmayı adil tutmak için ikisine aynı olayları uygulayın (`/api/jam`, `/api/link`, `/api/protocol`, demo sahneleri).
+- **SITL dış hareket ayrımı (`SIM=sitl`):** `external_motion=false` (varsayılan) iken iç simülasyon ve deney sonuçları birebir korunur. `SIM=sitl` açıldığında yalnız bizim sürü (`self.world`) `external_motion=true` ile `server/sitl.py` üzerinden 5 ArduCopter SITL örneğine (`5760 + 10*n`, ayrık irtifa `30 + 5n` m) bağlanır; ikiz sürü iç simülasyonda kalır ve sürü içi mesajlar yine Rust kanal modelinden geçer.
 - **Demo tohumu 17** sahnelerle birlikte seçildi. `demo.TIMELINE`'ı değiştirirseniz `demo.find_seed()` ile yeniden kontrol edin.
 
 ## Devam eden iş

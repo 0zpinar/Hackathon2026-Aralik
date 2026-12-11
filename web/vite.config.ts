@@ -4,7 +4,15 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
-    rollupOptions: { input: { main: "index.html", sunum: "sunum.html", sade: "sade.html", sunumSade: "sunum-sade.html" } },
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        yki: "yki.html",
+        sunum: "sunum.html",
+        sade: "sade.html",
+        sunumSade: "sunum-sade.html",
+      },
+    },
   },
   server: {
     port: 5173,

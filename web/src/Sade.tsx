@@ -217,7 +217,9 @@ export default function Sade() {
             {[1, 2, 4].map((v) => <button key={v} className={snap?.speed === v ? "on" : ""} onClick={() => post("/api/speed", { speed: v })}>{v}×</button>)}
           </div>
         </nav>
-        <span className={"s-conn" + (connected ? " ok" : "")}>{connected ? "Bağlı" : "Bağlantı yok"}</span>
+        <span className={"s-conn" + (connected ? " ok" : "")}>
+          {snap?.sitl?.enabled ? "ArduPilot SITL · " : ""}{connected ? "Bağlı" : "Bağlantı yok"}
+        </span>
       </header>
 
       <main className="s-main">
@@ -273,7 +275,10 @@ export default function Sade() {
             {st?.drones.map((d) => (
               <div key={d.id} className="s-row">
                 <span className="s-num">{d.id + 1}</span>
-                <span>{STATE_TR[d.state]}{d.task != null ? ` · ${st.dets[d.task]?.cell}` : ""}</span>
+                <span>
+                  {STATE_TR[d.state]}{d.task != null ? ` · ${st.dets[d.task]?.cell}` : ""}
+                  {snap?.sitl?.drones?.[d.id] ? ` (${snap.sitl.drones[d.id].mode})` : ""}
+                </span>
                 <span className="s-batt"><i style={{ width: `${d.battery}%`, background: d.battery < 20 ? K.accent : K.ink }} /></span>
               </div>
             ))}
@@ -306,7 +311,8 @@ export default function Sade() {
               <button onClick={sendCmd}>→</button>
             </div>
           </div>
-          <a className="s-foot" href="/">Ayrıntılı YKİ (röntgen, A/B, gramer) →</a>
+          <a className="s-foot" href="/">Karşılaştırmalı İkili Demo →</a>
+          <a className="s-foot" href="/yki">Ayrıntılı YKİ (röntgen, A/B, gramer) →</a>
         </aside>
       </main>
     </div>

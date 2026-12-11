@@ -877,10 +877,387 @@ pub fn mavlink_tunnel(payload: &[u8], sysid: u8, compid: u8, seq: u8) -> Vec<u8>
     f
 }
 
-// ------------------------------------------------------------------ JSON karşılığı (A/B için)
+// ------------------------------------------------------------------ JSON ve standart protokol karşılıkları (A/B için)
 /// Aynı mesajın tipik JSON/REST tarzı gösterimi (karşılaştırma için).
 pub fn to_json_msg(s: &Sentence, id: u64, t: f64) -> String {
     json!({"msg_id": id, "timestamp": (t * 1000.0).round() / 1000.0, "proto": "swarm/1", "sentence": s}).to_string()
+}
+
+fn party_sysid(p: Party) -> u8 {
+    match p {
+        Party::All => 0,
+        Party::Gcs => 255,
+        Party::Drone(i) => (i.min(250) + 1) as u8,
+    }
+}
+
+fn hex_preview(b: &[u8], max_bytes: usize) -> String {
+    let head: Vec<String> = b.iter().take(max_bytes).map(|x| format!("{x:02X}")).collect();
+    if b.len() > max_bytes {
+        format!("{} … ({} B)", head.join(" "), b.len())
+    } else {
+        head.join(" ")
+    }
+}
+
+fn crc8_dvb_s2(data: &[u8]) -> u8 {
+    let mut crc: u8 = 0;
+    for &b in data {
+        crc ^= b;
+        for _ in 0..8 {
+            crc = if (crc & 0x80) != 0 { (crc << 1) ^ 0xD5 } else { crc << 1 };
+        }
+    }
+    crc
+}
+
+/// MAVLink v2 hava paketi: basit eylemler için COMMAND_LONG (#76, tekil hedefte +#77 COMMAND_ACK),
+/// koşullu niyet cümleleri için STATUSTEXT (#253).
+pub fn to_mavlink_msg(s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String) {
+    let seq = (id % 256) as u8;
+    let sysid = party_sysid(s.src);
+    let target_sys = party_sysid(s.dst);
+    match &s.body {
+        Body::Act(a) => {
+            let cmd_id: u16 = 31010 + a.verb.index() as u16;
+            let (col, row) = a.loc.map(|c| (c.col as f32, c.row as f32)).unwrap_or((-1.0, -1.0));
+            let arg = a.arg.unwrap_or(0) as f32;
+            let pri = s.meta.map(|m| m.pri as f32).unwrap_or(0.0);
+            let ttl = s.meta.and_then(|m| m.ttl).unwrap_or(20) as f32;
+            let mut body = Vec::with_capacity(33);
+            for val in [a.verb.index() as f32, col, row, arg, pri, ttl, (t as f32).max(0.001)] {
+                body.extend_from_slice(&val.to_le_bytes());
+            }
+            body.extend_from_slice(&cmd_id.to_le_bytes());
+            body.extend_from_slice(&[target_sys, 1, 1]); // target_sys, target_comp=1, confirmation=1
+            let mut pkt = vec![0xFD, body.len() as u8, 0, 0, seq, sysid, 1, 76, 0, 0];
+            pkt.extend_from_slice(&body);
+            let mut c = pkt[1..].to_vec();
+            c.push(152); // COMMAND_LONG CRC_EXTRA
+            pkt.extend_from_slice(&crc_x25(&c).to_le_bytes());
+            let unicast = !matches!(s.dst, Party::All);
+            if unicast {
+                // Tekil komutta MAVLink COMMAND_ACK (#77) el sıkışması eklenir (14 bayt).
+                let mut ack_body = Vec::with_capacity(10);
+                ack_body.extend_from_slice(&cmd_id.to_le_bytes());
+                ack_body.extend_from_slice(&[0, 0, 0, 0, 0, 0, sysid, 1]);
+                let mut ack = vec![0xFD, ack_body.len() as u8, 0, 0, seq.wrapping_add(1), target_sys, 1, 77, 0, 0];
+                ack.extend_from_slice(&ack_body);
+                let mut ca = ack[1..].to_vec();
+                ca.push(143); // COMMAND_ACK CRC_EXTRA
+                ack.extend_from_slice(&crc_x25(&ca).to_le_bytes());
+                pkt.extend_from_slice(&ack);
+            }
+            let loc_s = a.loc.map(|c| format!(" @{c}")).unwrap_or_default();
+            let summary = format!(
+                "MAVLink v2 #76 COMMAND_LONG{} (sys={}→{}, cmd={}{})",
+                if unicast { "+ACK" } else { "" },
+                sysid,
+                target_sys,
+                a.verb.word(),
+                loc_s
+            );
+            (pkt, summary)
+        }
+        Body::If { .. } => {
+            let text = s.to_string();
+            let mut body = vec![6u8]; // MAV_SEVERITY_INFO
+            let mut txt_buf = [0u8; 50];
+            let bytes = text.as_bytes();
+            let n = bytes.len().min(50);
+            txt_buf[..n].copy_from_slice(&bytes[..n]);
+            body.extend_from_slice(&txt_buf);
+            body.extend_from_slice(&(id as u16).to_le_bytes());
+            body.push(0);
+            let mut pkt = vec![0xFD, body.len() as u8, 0, 0, seq, sysid, 1, 253, 0, 0];
+            pkt.extend_from_slice(&body);
+            let mut c = pkt[1..].to_vec();
+            c.push(83); // STATUSTEXT CRC_EXTRA
+            pkt.extend_from_slice(&crc_x25(&c).to_le_bytes());
+            let summary = format!("MAVLink v2 #253 STATUSTEXT (sys={}, \"{}\")", sysid, text);
+            (pkt, summary)
+        }
+    }
+}
+
+fn cbor_uint(out: &mut Vec<u8>, major: u8, v: u64) {
+    let m = major << 5;
+    if v < 24 {
+        out.push(m | v as u8);
+    } else if v <= 0xFF {
+        out.extend_from_slice(&[m | 24, v as u8]);
+    } else if v <= 0xFFFF {
+        out.push(m | 25);
+        out.extend_from_slice(&(v as u16).to_be_bytes());
+    } else {
+        out.push(m | 26);
+        out.extend_from_slice(&(v as u32).to_be_bytes());
+    }
+}
+
+fn cbor_tstr(out: &mut Vec<u8>, s: &str) {
+    cbor_uint(out, 3, s.len() as u64);
+    out.extend_from_slice(s.as_bytes());
+}
+
+/// Protobuf / CBOR ikili şema serileştirmesi (etiket-değer çiftleri + COBS/CRC16 zarfı).
+pub fn to_protobuf_cbor_msg(s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String) {
+    let a = s.main_act();
+    let has_cond = matches!(s.body, Body::If { .. });
+    let has_meta = s.meta.is_some();
+    let n_fields = 7 + has_cond as u64 + has_meta as u64;
+    let mut buf = Vec::with_capacity(64);
+    cbor_uint(&mut buf, 5, n_fields); // CBOR map
+    cbor_tstr(&mut buf, "id");
+    cbor_uint(&mut buf, 0, id);
+    cbor_tstr(&mut buf, "ts");
+    cbor_uint(&mut buf, 0, (t * 1000.0).max(0.0) as u64);
+    cbor_tstr(&mut buf, "src");
+    cbor_tstr(&mut buf, &s.src.to_string());
+    cbor_tstr(&mut buf, "dst");
+    cbor_tstr(&mut buf, &s.dst.to_string());
+    cbor_tstr(&mut buf, "op");
+    cbor_tstr(&mut buf, a.verb.word());
+    cbor_tstr(&mut buf, "loc");
+    cbor_tstr(&mut buf, &a.loc.map(|c| c.to_string()).unwrap_or_default());
+    cbor_tstr(&mut buf, "val");
+    let arg_v = a.arg.unwrap_or(0);
+    if arg_v >= 0 {
+        cbor_uint(&mut buf, 0, arg_v as u64);
+    } else {
+        cbor_uint(&mut buf, 1, (-1 - arg_v) as u64);
+    }
+    if let Body::If { test, .. } = &s.body {
+        cbor_tstr(&mut buf, "cond");
+        let cond_s = match &test.b {
+            Some((l, p)) => format!("{}{}{}", test.a, if *l == Logic::And { "&" } else { "|" }, p),
+            None => test.a.to_string(),
+        };
+        cbor_tstr(&mut buf, &cond_s);
+    }
+    if let Some(m) = s.meta {
+        cbor_tstr(&mut buf, "meta");
+        cbor_uint(&mut buf, 4, 2);
+        cbor_uint(&mut buf, 0, m.pri as u64);
+        cbor_uint(&mut buf, 0, m.ttl.unwrap_or(20) as u64);
+    }
+    // 2B uzunluk + 2B CRC16 çerçeveleme
+    let len = buf.len() as u16;
+    let mut frame = Vec::with_capacity(buf.len() + 4);
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.extend_from_slice(&buf);
+    let crc = crc_x25(&frame);
+    frame.extend_from_slice(&crc.to_le_bytes());
+    let summary = format!(
+        "Protobuf/CBOR map({n_fields}) {{id:{id}, src:\"{}\", dst:\"{}\", op:\"{}\"{}}}",
+        s.src,
+        s.dst,
+        a.verb.word(),
+        a.loc.map(|c| format!(", loc:\"{c}\"")).unwrap_or_default()
+    );
+    (frame, summary)
+}
+
+/// FlatBuffers sıfır-kopya tablo düzeni: root uoffset (4B) + vtable (22B+pad) + 4/8B hizalı tablo + dizgeler + CRC16.
+pub fn to_flatbuffers_msg(s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String) {
+    let a = s.main_act();
+    let mut buf = Vec::with_capacity(96);
+    buf.extend_from_slice(&28u32.to_le_bytes()); // root table offset
+    // vtable: vtable_len=22, table_len=44, 9 alan ofseti
+    let vtable: [u16; 11] = [22, 44, 4, 12, 20, 24, 28, 32, 34, 36, 40];
+    for v in vtable {
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    buf.extend_from_slice(&[0, 0]); // 4-bayt hizalama dolgusu
+    // Tablo gövdesi (44 bayt)
+    buf.extend_from_slice(&24i32.to_le_bytes()); // soffset -> vtable
+    buf.extend_from_slice(&id.to_le_bytes());
+    buf.extend_from_slice(&t.to_le_bytes());
+    buf.extend_from_slice(&(party_sysid(s.src) as u32).to_le_bytes());
+    buf.extend_from_slice(&(party_sysid(s.dst) as u32).to_le_bytes());
+    buf.extend_from_slice(&a.verb.index().to_le_bytes());
+    let (col, row) = a.loc.map(|c| (c.col, c.row)).unwrap_or((0xFFFF, 0xFFFF));
+    buf.extend_from_slice(&col.to_le_bytes());
+    buf.extend_from_slice(&row.to_le_bytes());
+    buf.extend_from_slice(&a.arg.unwrap_or(0).to_le_bytes());
+    let cond_off: u32 = if matches!(s.body, Body::If { .. }) { 16 } else { 0 };
+    buf.extend_from_slice(&cond_off.to_le_bytes());
+    // Hizalı dizge alanı (sender/cell etiketi)
+    let label = format!("{}>{}:{}", s.src, s.dst, a.verb.word());
+    buf.extend_from_slice(&(label.len() as u32).to_le_bytes());
+    buf.extend_from_slice(label.as_bytes());
+    while buf.len() % 4 != 0 {
+        buf.push(0);
+    }
+    if let Body::If { test, .. } = &s.body {
+        // Alt koşul tablosu (vtable + hizalı eşikler = 20 bayt)
+        buf.extend_from_slice(&[12, 0, 12, 0, 4, 0, 8, 0]);
+        buf.extend_from_slice(&test.a.val.to_le_bytes());
+        buf.extend_from_slice(&test.b.as_ref().map(|(_, p)| p.val).unwrap_or(0).to_le_bytes());
+        buf.extend_from_slice(&[0, 0, 0, 0]);
+    }
+    let crc = crc_x25(&buf);
+    buf.extend_from_slice(&crc.to_le_bytes());
+    let summary = format!(
+        "FlatBuffers SwarmTable [vtable:22B + tbl:44B + pad] ({}→{} {})",
+        s.src,
+        s.dst,
+        a
+    );
+    (buf, summary)
+}
+
+fn cdr_string(buf: &mut Vec<u8>, s: &str) {
+    while buf.len() % 4 != 0 {
+        buf.push(0);
+    }
+    let n = (s.len() + 1) as u32;
+    buf.extend_from_slice(&n.to_le_bytes());
+    buf.extend_from_slice(s.as_bytes());
+    buf.push(0);
+}
+
+/// ROS 2 (CDR / DDS-RTPS v2.3): RTPS başlığı (20B) + INFO_TS (12B) + DATA (24B) + CDR + std_msgs/Header + yük.
+pub fn to_ros2_dds_msg(s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String) {
+    let a = s.main_act();
+    let mut pkt = Vec::with_capacity(136);
+    // RTPS v2.3 Header (20B)
+    pkt.extend_from_slice(b"RTPS");
+    pkt.extend_from_slice(&[2, 3, 1, 0x0F]); // protocol 2.3, vendor eProsima FastDDS
+    let sys = party_sysid(s.src);
+    pkt.extend_from_slice(&[0x01, 0x0F, 0xAC, 0x10, 0x00, sys, 0x00, 0x01, 0x00, 0x00, 0x01, 0xC1]);
+    // Submessage 1: INFO_TS (12B)
+    pkt.extend_from_slice(&[0x09, 0x01, 8, 0]);
+    let sec = t.max(0.0) as u32;
+    let nsec = ((t.max(0.0).fract()) * 1e9) as u32;
+    pkt.extend_from_slice(&sec.to_le_bytes());
+    pkt.extend_from_slice(&nsec.to_le_bytes());
+    // Submessage 2: DATA header (24B) + CDR encapsulation (4B)
+    let mut cdr = Vec::with_capacity(80);
+    cdr.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]); // CDR_LE
+    // std_msgs/msg/Header
+    cdr.extend_from_slice(&sec.to_le_bytes());
+    cdr.extend_from_slice(&nsec.to_le_bytes());
+    cdr_string(&mut cdr, "swarm_map");
+    // swarm_msgs/msg/SwarmIntent
+    while cdr.len() % 8 != 0 {
+        cdr.push(0);
+    }
+    cdr.extend_from_slice(&id.to_le_bytes());
+    cdr_string(&mut cdr, &s.src.to_string());
+    cdr_string(&mut cdr, &s.dst.to_string());
+    cdr_string(&mut cdr, a.verb.word());
+    cdr_string(&mut cdr, &a.loc.map(|c| c.to_string()).unwrap_or_default());
+    while cdr.len() % 4 != 0 {
+        cdr.push(0);
+    }
+    cdr.extend_from_slice(&a.arg.unwrap_or(0).to_le_bytes());
+    if matches!(s.body, Body::If { .. }) {
+        cdr_string(&mut cdr, &s.to_string());
+    }
+    while cdr.len() % 4 != 0 {
+        cdr.push(0);
+    }
+    let octets_to_next = (20 + cdr.len()) as u16;
+    pkt.extend_from_slice(&[0x15, 0x05]);
+    pkt.extend_from_slice(&octets_to_next.to_le_bytes());
+    pkt.extend_from_slice(&0u16.to_le_bytes());
+    pkt.extend_from_slice(&16u16.to_le_bytes());
+    pkt.extend_from_slice(&[0x00, 0x00, 0x01, 0x04]); // readerId
+    pkt.extend_from_slice(&[0x00, 0x00, 0x01, 0x03]); // writerId
+    pkt.extend_from_slice(&0i32.to_le_bytes()); // writerSN high
+    pkt.extend_from_slice(&(id as u32).to_le_bytes()); // writerSN low
+    pkt.extend_from_slice(&cdr);
+    let summary = format!(
+        "ROS2 DDS-RTPS /swarm/intent [RTPS+CDR] ({}→{} {})",
+        s.src,
+        s.dst,
+        a
+    );
+    (pkt, summary)
+}
+
+/// MSPv2 ($X<) ikili çerçevesi: 3B başlık + 1B bayrak + 2B komut + 2B uzunluk + sabit telemetri/komut yapısı + 1B CRC8-DVB-S2.
+pub fn to_msp_msg(s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String) {
+    let a = s.main_act();
+    let cmd: u16 = 0x2200 + a.verb.index() as u16;
+    let (col, row) = a.loc.map(|c| (c.col as u8, c.row as u8)).unwrap_or((0xFF, 0xFF));
+    // Sabit koordinat + niyet yükü (MSP nokta-nokta telemetri yapısı)
+    let lat_e7: i32 = 361_985_000 + (row as i32) * 9_000;
+    let lon_e7: i32 = 361_525_000 + (col as i32) * 11_000;
+    let mut payload = Vec::with_capacity(36);
+    payload.extend_from_slice(&(id as u32).to_le_bytes());
+    payload.extend_from_slice(&((t * 1000.0).max(0.0) as u32).to_le_bytes());
+    payload.push(party_sysid(s.src));
+    payload.push(party_sysid(s.dst));
+    payload.extend_from_slice(&lat_e7.to_le_bytes());
+    payload.extend_from_slice(&lon_e7.to_le_bytes());
+    payload.extend_from_slice(&4000u16.to_le_bytes()); // 40.00 m
+    payload.push(col);
+    payload.push(row);
+    payload.extend_from_slice(&(a.arg.unwrap_or(0) as i16).to_le_bytes());
+    let pri = s.meta.map(|m| m.pri).unwrap_or(0);
+    let ttl = s.meta.and_then(|m| m.ttl).unwrap_or(20) as u8;
+    payload.extend_from_slice(&[pri, ttl]);
+    if let Body::If { test, .. } = &s.body {
+        payload.extend_from_slice(&(test.a.val as i16).to_le_bytes());
+        payload.extend_from_slice(&(test.b.as_ref().map(|(_, p)| p.val).unwrap_or(0) as i16).to_le_bytes());
+        payload.extend_from_slice(&[1, test.b.is_some() as u8, 0, 0]);
+    }
+    let mut frame = Vec::with_capacity(payload.len() + 9);
+    frame.extend_from_slice(b"$X<");
+    frame.push(0); // flag
+    frame.extend_from_slice(&cmd.to_le_bytes());
+    frame.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    frame.extend_from_slice(&payload);
+    let crc = crc8_dvb_s2(&frame[3..]);
+    frame.push(crc);
+    let summary = format!(
+        "MSPv2 $X< cmd=0x{cmd:04X} len={} ({}→{} {}) crc=0x{crc:02X}",
+        payload.len(),
+        s.src,
+        s.dst,
+        a
+    );
+    (frame, summary)
+}
+
+/// Standart protokol kodlayıcısı: (ham çerçeve baytları, okunabilir protokol mesajı, hex önizleme).
+pub fn encode_standard_protocol(proto: &str, s: &Sentence, id: u64, t: f64) -> (Vec<u8>, String, String) {
+    match proto {
+        "mavlink" => {
+            let (b, msg) = to_mavlink_msg(s, id, t);
+            let hx = hex_preview(&b, 18);
+            (b, msg, hx)
+        }
+        "protobuf" => {
+            let (b, msg) = to_protobuf_cbor_msg(s, id, t);
+            let hx = hex_preview(&b, 18);
+            (b, msg, hx)
+        }
+        "flatbuffers" => {
+            let (b, msg) = to_flatbuffers_msg(s, id, t);
+            let hx = hex_preview(&b, 18);
+            (b, msg, hx)
+        }
+        "ros2" => {
+            let (b, msg) = to_ros2_dds_msg(s, id, t);
+            let hx = hex_preview(&b, 18);
+            (b, msg, hx)
+        }
+        "msp" => {
+            let (b, msg) = to_msp_msg(s, id, t);
+            let hx = hex_preview(&b, 18);
+            (b, msg, hx)
+        }
+        _ => {
+            let js = to_json_msg(s, id, t);
+            let mut b = js.as_bytes().to_vec();
+            b.push(b'\n');
+            let hx = hex_preview(&b, 18);
+            (b, js, hx)
+        }
+    }
 }
 
 // ------------------------------------------------------------------ Türkçe karşılık ve AST ağacı
@@ -1142,5 +1519,25 @@ mod tests {
         let (p, lossy) = prune(&a, Dialect::Acil);
         assert!(lossy);
         assert_eq!(p.to_string(), "U5>* HANDOFF @K7");
+    }
+
+    #[test]
+    fn standard_protocols_encode_valid_frames_larger_than_tsg() {
+        let a = parse("U2>* HELP @C3 conf=62").unwrap();
+        let tsg_len = frame(&encode(&a, Dialect::Tam).0, Dialect::Tam).len();
+        for proto in ["json", "mavlink", "protobuf", "flatbuffers", "ros2", "msp"] {
+            let (bytes, summary, hx) = encode_standard_protocol(proto, &a, 12, 45.2);
+            assert!(bytes.len() > tsg_len * 3, "{proto}: {} B vs tsg {tsg_len} B", bytes.len());
+            assert!(!summary.is_empty() && !hx.is_empty());
+            match proto {
+                "mavlink" => assert_eq!(bytes[0], 0xFD),
+                "ros2" => assert_eq!(&bytes[..4], b"RTPS"),
+                "msp" => {
+                    assert_eq!(&bytes[..3], b"$X<");
+                    assert_eq!(crc8_dvb_s2(&bytes[3..bytes.len() - 1]), *bytes.last().unwrap());
+                }
+                _ => {}
+            }
+        }
     }
 }

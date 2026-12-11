@@ -97,3 +97,15 @@ ve reddedildi. Ayrıntı: [docs/karar-raporu-degerlendirmesi.md](docs/karar-rapo
 ```bash
 MAP_OFFLINE=1 .venv/bin/uvicorn app:app --app-dir server --port 8000
 ```
+
+## SITL ile çalıştırma (ArduPilot)
+
+`SIM=sitl` ortam değişkeniyle açıldığında bizim SİHA sürüsünün uçuşunu 5 ayrı ArduCopter SITL süreci yapar; kararları (TSG grameri, kanal, kurallar, YKİ soruları) yine Rust çekirdeği verir (`server/sitl.py`, ayrıntı: [docs/sitl-entegrasyonu.md](docs/sitl-entegrasyonu.md)). Standart protokol ikiz sürüsü ve deneyler iç simülasyonda kalır.
+
+```bash
+# 1. Sunumdan ~90 sn önce 5 ArduCopter SITL örneğini ayrı klasörlerde başlatın (GPS/EKF ısınması):
+scripts/sitl.sh
+
+# 2. Açık SITL örneklerine bağlanarak sunucuyu başlatın:
+SIM=sitl SITL_ATTACH=1 MAP_OFFLINE=1 .venv/bin/uvicorn app:app --app-dir server --port 8000
+```
