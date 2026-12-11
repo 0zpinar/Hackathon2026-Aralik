@@ -506,7 +506,7 @@ function TelemetryBox({
 export default function Demo() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [connected, setConnected] = useState(false);
-  const [view, setView] = useState<"sim" | "protocols">("sim");
+  const [view, setView] = useState<"sim" | "protocols">("protocols");
   const [protoData, setProtoData] = useState<ProtocolsPayload | null>(null);
   const [oursMsg, setOursMsg] = useState<MsgEv | null>(null);
   const [stdMsg, setStdMsg] = useState<MsgEv | null>(null);
@@ -627,11 +627,11 @@ export default function Demo() {
         </a>
 
         <div className="d-tabs">
-          <button className={view === "sim" ? "on" : ""} onClick={() => setView("sim")}>
-            Simülasyon
-          </button>
           <button className={view === "protocols" ? "on" : ""} onClick={() => setView("protocols")}>
             Protokol Seçiniz ({activeProtoName})
+          </button>
+          <button className={view === "sim" ? "on" : ""} onClick={() => setView("sim")}>
+            Simülasyon
           </button>
         </div>
 
@@ -639,10 +639,6 @@ export default function Demo() {
           <i className={"d-dot" + (connected ? " ok" : "")} />
           <span>T+{fmtT(stOurs?.metrics.t ?? 0)}</span>
         </div>
-
-        <span className={"d-sitl-tag" + (sitlEnabled ? " live" : "")}>
-          {sitlEnabled ? (snap?.sitl?.ready ? "ArduPilot SITL · Uçuşta" : "ArduPilot SITL · Hazırlanıyor") : "SITL Uyumlu"}
-        </span>
 
         <div className="d-controls">
           <button className="dark" onClick={startScriptedDemo}>
@@ -672,12 +668,6 @@ export default function Demo() {
           >
             {stOurs?.gcs.link === false ? "YKİ Bağla" : "YKİ Kes"}
           </button>
-
-          <nav className="d-navlinks">
-            <a href="/sade">Sade</a>
-            <a href="/yki">Röntgen</a>
-            <a href="/sunum-sade">Sunum</a>
-          </nav>
         </div>
       </header>
 
@@ -858,18 +848,18 @@ export default function Demo() {
           </footer>
         </div>
 
-        {/* ==================== SAYFA 2: PROTOKOL SEÇİNİZ ! (Çizim Sayfa 2) ==================== */}
+        {/* ==================== PROTOKOL SEÇİNİZ ==================== */}
         {view === "protocols" && (
           <div className="d-page2">
             <div className="d-p2-top">
-              <h1>Protokol Seçiniz !</h1>
+              <h1>Protokol Seçiniz</h1>
               {protoData && (
                 <span className="d-p2-ref">
                   Referans <b>Bizim SİHA (TSG): {protoData.ours.tam_bytes}–{protoData.ours.acil_bytes} B</b> · Adaptif
                   Lehçe + Reed-Solomon · %85 gürültüde kayıp yalnız <em>%{protoData.ours.stats_by_noise["85"]?.loss_pct}</em>
                 </span>
               )}
-              <button onClick={() => setView("sim")}>← Simülasyona Dön</button>
+              <button onClick={() => setView("sim")}>Simülasyona Geç →</button>
             </div>
 
             <div className="d-p2-cols">
@@ -921,26 +911,6 @@ export default function Demo() {
                           </div>
                         );
                       })}
-                    </div>
-
-                    <div className="d-pcol-meta">
-                      <div>
-                        <b>FEC:</b> {p.fec}
-                      </div>
-                      <div>
-                        <b>Adaptasyon:</b> {p.adapt}
-                      </div>
-                    </div>
-
-                    <ul className="d-pcol-notes">
-                      {p.pros_cons.map((line, idx) => (
-                        <li key={idx}>{line}</li>
-                      ))}
-                    </ul>
-
-                    <div className="d-pcol-wire">
-                      <small>Örnek Çerçeve ({p.sample_bytes} B)</small>
-                      <code title={p.sample_wire}>{p.sample_wire}</code>
                     </div>
 
                     <button
