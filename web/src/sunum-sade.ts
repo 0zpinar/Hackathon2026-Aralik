@@ -80,6 +80,240 @@ const words = $("[data-words]");
 words.innerHTML = words.textContent!.trim().split(/\s+/).map((w) => `<span>${w}</span>`).join(" ");
 const wordEls = $$("span", words);
 
+// ================================================================= bölüm göstergesi (şablon: 6 bölüm)
+const chapSecs = $$<HTMLElement>("[data-chap]");
+const chapNames = [...new Set(chapSecs.map((s) => s.dataset.chap!))];
+const chapNav = $("#chap");
+chapNav.innerHTML = chapNames.map((c, i) => `<a href="#" data-i="${i}"><b>${c.slice(0, 2)}</b><span>${esc(c.slice(3))}</span></a>`).join("");
+const chapLinks = $$<HTMLAnchorElement>("a", chapNav);
+function goChapter(i: number) {
+  const s = chapSecs.find((x) => x.dataset.chap === chapNames[i]);
+  if (s) scrollTo({ top: s.offsetTop, behavior: reduce ? "auto" : "smooth" });
+}
+chapLinks.forEach((a, i) => a.addEventListener("click", (e) => { e.preventDefault(); goChapter(i); }));
+function renderChap() {
+  let cur = 0;
+  for (const s of chapSecs) if (s.getBoundingClientRect().top <= innerHeight * 0.5) cur = chapNames.indexOf(s.dataset.chap!);
+  chapLinks.forEach((a, i) => a.classList.toggle("on", i === cur));
+}
+
+function svgEl<K extends keyof SVGElementTagNameMap>(parent: Element, tag: K, attrs: Record<string, string | number> = {}) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+  parent.appendChild(e);
+  return e;
+}
+function stepper(boxSel: string, capSel: string, n: number) {
+  const box = $(boxSel);
+  for (let i = 0; i < n; i++) box.appendChild(document.createElement("i"));
+  const caps = $$(capSel), ticks = $$("i", box);
+  return (k: number) => {
+    caps.forEach((c, i) => c.classList.toggle("on", i === k));
+    ticks.forEach((t, i) => t.classList.toggle("on", i <= k));
+  };
+}
+const stepOf = (p: number, st: number[]) => Math.max(0, st.findIndex((s, i) => p >= s && p < (st[i + 1] ?? 2)));
+
+// ================================================================= arı dansı
+const bee = $<SVGSVGElement>("#beeSvg");
+const HIVE = [180, 430] as const, ANG = (40 * Math.PI) / 180;
+const FLOWER = [HIVE[0] + Math.sin(ANG) * 330, HIVE[1] - Math.cos(ANG) * 330] as const;
+svgEl(bee, "circle", { cx: 180, cy: 52, r: 20, class: "sun" });
+svgEl(bee, "text", { x: 212, y: 57, class: "blab l" }).textContent = "GÜNEŞ";
+const rays = svgEl(bee, "g", { class: "rays" });
+svgEl(rays, "line", { x1: HIVE[0], y1: HIVE[1] - 70, x2: 180, y2: 82, class: "ray" });
+svgEl(rays, "line", { x1: HIVE[0], y1: HIVE[1], x2: FLOWER[0], y2: FLOWER[1], class: "ray" });
+svgEl(rays, "path", { d: `M ${HIVE[0]} ${HIVE[1] - 120} A 120 120 0 0 1 ${HIVE[0] + Math.sin(ANG) * 120} ${HIVE[1] - Math.cos(ANG) * 120}`, class: "arc" });
+svgEl(rays, "text", { x: HIVE[0] + 36, y: HIVE[1] - 128, class: "blab" }).textContent = "40°";
+// petek
+const comb = svgEl(bee, "g", { class: "comb" });
+for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) {
+  const x = HIVE[0] - 95 + c * 34 + (r % 2) * 17, y = HIVE[1] - 30 + r * 29, h = 18;
+  const pts = Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 6 + (i * Math.PI) / 3; return `${x + Math.cos(a) * h},${y + Math.sin(a) * h}`; }).join(" ");
+  svgEl(comb, "polygon", { points: pts });
+}
+const hiveLab = svgEl(bee, "text", { x: HIVE[0], y: HIVE[1] + 100, class: "blab" });
+// dans yolu: sallanma koşusu 40° yönünde, iki yarım döngüyle başa döner
+const W1 = [HIVE[0] - Math.sin(ANG) * 34, HIVE[1] + 20 + Math.cos(ANG) * 34] as const;
+const W2 = [HIVE[0] + Math.sin(ANG) * 34, HIVE[1] + 20 - Math.cos(ANG) * 34] as const;
+svgEl(bee, "path", { d: `M ${W1} L ${W2} A 34 34 0 0 1 ${W1} L ${W2} A 34 34 0 0 0 ${W1}`, class: "dance" });
+const dancer = svgEl(bee, "circle", { r: 6, class: "dancer" });
+// çiçek ↔ tespit
+const flower = svgEl(bee, "g", { class: "flower" });
+for (let i = 0; i < 6; i++) svgEl(flower, "circle", { cx: FLOWER[0] + Math.cos((i * Math.PI) / 3) * 13, cy: FLOWER[1] + Math.sin((i * Math.PI) / 3) * 13, r: 9 });
+svgEl(flower, "circle", { cx: FLOWER[0], cy: FLOWER[1], r: 8, class: "mid" });
+const target = svgEl(bee, "g", { class: "target" });
+svgEl(target, "circle", { cx: FLOWER[0], cy: FLOWER[1], r: 30, class: "pulse" });
+svgEl(target, "circle", { cx: FLOWER[0], cy: FLOWER[1], r: 11, class: "core" });
+const flowerLab = svgEl(bee, "text", { x: FLOWER[0], y: FLOWER[1] + 50, class: "blab" });
+const danceLab = svgEl(bee, "text", { x: HIVE[0] + 120, y: HIVE[1] + 30, class: "blab l code" });
+const recruits = Array.from({ length: 7 }, (_, i) => ({ el: svgEl(bee, "circle", { r: 4.5, class: "recruit" }), d: i * 0.09 }));
+const beeStep = stepper("#beeSteps", "#bee .cap", 4);
+function renderBee(p: number) {
+  const k = stepOf(p, [0, 0.2, 0.46, 0.72]);
+  beeStep(k);
+  bee.dataset.k = String(k);
+  const drone = k >= 3;
+  hiveLab.textContent = drone ? "SÜRÜ · İHA-2" : "KOVAN";
+  flowerLab.textContent = drone ? "C3 · OLASI KAZAZEDE" : "ÇİÇEK";
+  danceLab.textContent = drone ? "U2>* HELP @C3 conf=62" : k >= 1 ? "açı = yön · süre = mesafe" : "";
+  const go = seg(p, 0.46, 0.7);
+  recruits.forEach((r) => {
+    const t = ease(clamp((go - r.d) / 0.45));
+    const vis = k >= 2 && t > 0;
+    r.el.style.opacity = vis ? "1" : "0";
+    const wob = Math.sin(t * Math.PI) * 18 * (r.d * 10 % 2 ? 1 : -1);
+    r.el.setAttribute("cx", String(lerp(HIVE[0], FLOWER[0], t) + wob));
+    r.el.setAttribute("cy", String(lerp(HIVE[1], FLOWER[1], t)));
+  });
+}
+function animBee(time: number) {
+  // dansçı: koşu (sallanarak) + yarım döngü; düz koşuda yana titrer
+  const L = 68, R = 34, per = 2 * L + 2 * Math.PI * R;
+  let s = ((time / 1000) * 70) % per, x: number, y: number;
+  const ux = Math.sin(ANG), uy = -Math.cos(ANG), nx2 = Math.cos(ANG), ny2 = Math.sin(ANG);
+  const run = (d: number) => [W1[0] + ux * d + nx2 * Math.sin(d * 0.9) * 5, W1[1] + uy * d + ny2 * Math.sin(d * 0.9) * 5];
+  const cx0 = HIVE[0], cy0 = HIVE[1] + 20;
+  if (s < L) [x, y] = run(s);
+  else if ((s -= L) < Math.PI * R) { const a = Math.atan2(W2[1] - cy0, W2[0] - cx0) + s / R; [x, y] = [cx0 + Math.cos(a) * R, cy0 + Math.sin(a) * R]; }
+  else if ((s -= Math.PI * R) < L) [x, y] = run(s);
+  else { s -= L; const a = Math.atan2(W2[1] - cy0, W2[0] - cx0) - s / R; [x, y] = [cx0 + Math.cos(a) * R, cy0 + Math.sin(a) * R]; }
+  dancer.setAttribute("cx", String(x));
+  dancer.setAttribute("cy", String(y));
+}
+
+// ================================================================= daha önce: yıldız → merkez düşer → uzun cümleli ağ
+const topo = $<SVGSVGElement>("#topo");
+const TG = [300, 500] as const;
+const TD: [number, number][] = [[110, 190], [210, 110], [390, 110], [490, 190], [300, 260]];
+const MESH: [number, number][] = [[0, 1], [1, 2], [2, 3], [1, 4], [2, 4], [0, 4], [3, 4]];
+const starG = svgEl(topo, "g", { class: "star" });
+const starLines = TD.map(([x, y]) => svgEl(starG, "line", { x1: x, y1: y, x2: TG[0], y2: TG[1] }));
+const meshG = svgEl(topo, "g", { class: "mesh" });
+MESH.forEach(([a, b]) => svgEl(meshG, "line", { x1: TD[a][0], y1: TD[a][1], x2: TD[b][0], y2: TD[b][1] }));
+const pkts = TD.map(() => svgEl(topo, "circle", { r: 4, class: "pkt" }));
+const gcsG = svgEl(topo, "g", { class: "tgcs" });
+svgEl(gcsG, "rect", { x: TG[0] - 46, y: TG[1] - 18, width: 92, height: 36, rx: 18 });
+svgEl(gcsG, "text", { x: TG[0], y: TG[1] + 5 }).textContent = "YKİ";
+svgEl(gcsG, "path", { d: `M ${TG[0] - 14} ${TG[1] - 46} l 28 28 m 0 -28 l -28 28`, class: "x" });
+TD.forEach(([x, y], i) => {
+  const g = svgEl(topo, "g", { class: "tdr" });
+  svgEl(g, "circle", { cx: x, cy: y, r: 15 });
+  svgEl(g, "text", { x, y: y + 5 }).textContent = String(i + 1);
+});
+const telem = svgEl(topo, "text", { x: 300, y: 330, class: "blab" });
+const longMsg = document.createElement("div");
+longMsg.className = "longmsg";
+longMsg.innerHTML = `<small>İHA-2 → sürü · JSON · 165 bayt</small><code>{"msg_id":1,"sender":"uav_2","recipient":"all","performative":"request_help","location":{"cell":"C3"},"confidence":62 …}</code>`;
+$("#before .scene-box").appendChild(longMsg);
+const beforeStep = stepper("#beforeSteps", "#before .cap", 3);
+function renderBefore(p: number) {
+  const k = stepOf(p, [0, 0.33, 0.62]);
+  beforeStep(k);
+  topo.dataset.k = String(k);
+  telem.textContent = k === 0 ? "konum · batarya · durum →" : k === 1 ? "merkez yok → sürü susar" : "";
+  longMsg.classList.toggle("on", k === 2);
+}
+function animBefore(time: number) {
+  const k = topo.dataset.k;
+  pkts.forEach((c, i) => {
+    const t = ((time / 1000) * 0.5 + i * 0.21) % 1;
+    if (k === "0") {
+      c.setAttribute("cx", String(lerp(TD[i][0], TG[0], t)));
+      c.setAttribute("cy", String(lerp(TD[i][1], TG[1], t)));
+      c.style.opacity = "1";
+    } else if (k === "2") {
+      const [a, b] = MESH[i];
+      c.setAttribute("cx", String(lerp(TD[a][0], TD[b][0], t * 0.35)));
+      c.setAttribute("cy", String(lerp(TD[a][1], TD[b][1], t * 0.35)));
+      c.style.opacity = "1";
+    } else c.style.opacity = "0";
+  });
+  starLines.forEach((l) => l.classList.toggle("dead", k !== "0"));
+}
+
+// ================================================================= anatomi
+const anatParts = $$("#anat span"), anatLabs = $$("#anatLab p");
+const verbsBox = $("#verbs");
+verbsBox.innerHTML = ["HELP", "BID", "GO", "CONFIRM", "REJECT", "CLEAR", "LOWBAT", "HANDOFF", "ESCALATE", "RELAY", "RTL", "SCAN"].map((v) => `<span>${v}</span>`).join("");
+const verbEls = $$("span", verbsBox);
+function renderAnatomy(p: number) {
+  const k = Math.min(3, Math.floor(seg(p, 0.08, 0.66) * 4));
+  const shown = p >= 0.08;
+  anatParts.forEach((s, i) => { s.classList.toggle("on", shown && i <= k); s.classList.toggle("cur", shown && i === k && p < 0.7); });
+  anatLabs.forEach((s, i) => s.classList.toggle("on", shown && i <= k));
+  const v = seg(p, 0.7, 0.92);
+  verbEls.forEach((e, i) => e.classList.toggle("on", v * 12 > i));
+  verbEls[0].classList.toggle("hl", v > 0);
+}
+
+// ================================================================= gramer ve otomat
+const chomsky = $("#chomsky"), dfa = $("#dfa"), tape = $("#tape"), verdict = $("#verdict"), autoNote = $("#autoNote");
+const heads = $$("#autoHead h2");
+const dfaSvg = $<SVGSVGElement>("#dfaSvg");
+const arrow = svgEl(svgEl(dfaSvg, "defs"), "marker", { id: "arr", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" });
+svgEl(arrow, "path", { d: "M0,0 L10,5 L0,10 z" });
+const QX = (i: number) => 50 + i * 126, QY = 70;
+const EDGE = ["gönderen", ">", "alıcı", "fiil", "@hücre", "argüman"];
+const ACCEPT = new Set([5, 6]);
+const qEls: SVGGElement[] = [];
+svgEl(dfaSvg, "line", { x1: 0, y1: QY, x2: QX(0) - 26, y2: QY, class: "e", "marker-end": "url(#arr)" });
+for (let i = 0; i < 7; i++) {
+  if (i < 6) {
+    svgEl(dfaSvg, "line", { x1: QX(i) + 26, y1: QY, x2: QX(i + 1) - 28, y2: QY, class: "e", "marker-end": "url(#arr)" });
+    svgEl(dfaSvg, "text", { x: (QX(i) + QX(i + 1)) / 2, y: QY - 14, class: "el" }).textContent = EDGE[i];
+  }
+  const g = svgEl(dfaSvg, "g", { class: "q" + (ACCEPT.has(i) ? " acc" : "") });
+  svgEl(g, "circle", { cx: QX(i), cy: QY, r: 24 });
+  if (ACCEPT.has(i)) svgEl(g, "circle", { cx: QX(i), cy: QY, r: 19, class: "in" });
+  svgEl(g, "text", { x: QX(i), y: QY + 5 }).textContent = "q" + i;
+  qEls.push(g);
+}
+const deadG = svgEl(dfaSvg, "g", { class: "dead" });
+svgEl(deadG, "path", { d: `M ${QX(0)} ${QY + 24} Q ${QX(0)} ${QY + 78} ${QX(1) - 30} ${QY + 78}`, class: "e", "marker-end": "url(#arr)", fill: "none" });
+svgEl(deadG, "text", { x: QX(0) + 34, y: QY + 70, class: "el" }).textContent = "GO";
+svgEl(deadG, "rect", { x: QX(1) - 28, y: QY + 60, width: 72, height: 36, rx: 18 });
+svgEl(deadG, "text", { x: QX(1) + 8, y: QY + 83 }).textContent = "RET";
+svgEl(dfaSvg, "text", { x: 430, y: 160, class: "el small" }).textContent = "sadeleştirilmiş: yalnız eylem cümleleri; q5 ve q6 kabul (argüman isteğe bağlı)";
+const ACC_TOK = ["U2", ">", "*", " HELP", " @C3", " conf=62"];
+const REJ_TOK = ["GO", " B5"];
+const NOTES = [
+  "Chomsky hiyerarşisi: her dil sınıfını tanıyan bir makine vardır. Sınıf küçüldükçe makine basitleşir.",
+  "TSG kurallarında özyineleme yok: IF iç içe geçmez, eylem başka bir cümle içermez. Böyle bir dil düzenlidir ve sonlu durum otomatı onu harf harf okuyarak tanır (Kleene).",
+  "Her cümle için karar kesindir: ya dilde vardır ya yoktur. Kabul edilen cümle bit paketlenip telsize çıkar.",
+  "Gramer geçse bile ikinci kapı emniyet denetimidir: Y>U7 GO @B5 dilbilgisi olarak doğru, ama sürüde U7 yok; gönderici de alıcı da reddeder.",
+];
+function renderAutomaton(p: number) {
+  const ph = p < 0.2 ? 0 : p < 0.36 ? 1 : p < 0.68 ? 2 : 3;
+  heads.forEach((h, i) => h.classList.toggle("on", i === ph));
+  autoNote.textContent = NOTES[ph];
+  // hiyerarşi: dıştan içe görünür, sonra "düzenli" vurgulanır
+  $$(".ch", chomsky).forEach((c, i) => c.classList.toggle("on", seg(p, 0.02, 0.16) * 4 > i));
+  chomsky.classList.toggle("hl", ph >= 1);
+  chomsky.classList.toggle("away", ph >= 2);
+  dfa.classList.toggle("on", ph >= 2);
+  const rej = ph === 3;
+  const toks = rej ? REJ_TOK : ACC_TOK;
+  const n = rej ? Math.floor(seg(p, 0.7, 0.86) * (toks.length + 0.99)) : Math.floor(seg(p, 0.38, 0.62) * (toks.length + 0.99));
+  tape.innerHTML = toks.map((t, i) => `<span class="${i < n ? "read" : ""}${i === n - 1 ? " cur" : ""}">${esc(t)}</span>`).join("");
+  const state = rej ? 0 : Math.min(n, 6);
+  const dead = rej && n >= 1;
+  qEls.forEach((q, i) => q.classList.toggle("cur", !dead && i === state && ph >= 2));
+  deadG.classList.toggle("on", dead);
+  const done = rej ? n >= 1 : n >= toks.length;
+  verdict.className = "verdict" + (done ? (rej ? " bad" : " ok") : "");
+  verdict.textContent = !done ? "okunuyor…" : rej ? "RET · cümle gönderenle başlamalı; telsize çıkmaz" : "KABUL · 31 bit → 7 baytlık çerçeve";
+}
+
+// ================================================================= sürekli animasyon (yalnız görünen sahneler)
+function inView(el: HTMLElement) { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }
+function loop(time: number) {
+  if (inView($("#bee"))) animBee(time);
+  if (inView($("#before"))) animBefore(time);
+  if (!reduce) requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
 // ================================================================= hikâye sahnesi
 const svg = $<SVGSVGElement>("#scene");
 const G = { x0: 50, y0: 40, c: 50, n: 10 };
@@ -328,16 +562,6 @@ function renderAsk(p: number) {
   $("#nB").textContent = (0.94 * t).toFixed(1);
 }
 
-// ================================================================= mimari
-const layers = $$(".layer");
-function renderArch(p: number) {
-  layers.forEach((l, i) => {
-    const t = ease(seg(p, 0.1 + i * 0.22, 0.4 + i * 0.22));
-    l.style.transform = `translateX(${(1 - t) * 70}vw)`;
-    l.style.opacity = String(0.15 + t * 0.85);
-  });
-}
-
 // ================================================================= kaydırma döngüsü
 const tracks: [HTMLElement, (p: number) => void][] = [
   [$("#manifest"), (p) => { const n = Math.round(seg(p, 0.05, 0.85) * wordEls.length); wordEls.forEach((w, i) => w.classList.toggle("on", i < n)); }],
@@ -345,7 +569,10 @@ const tracks: [HTMLElement, (p: number) => void][] = [
   [$("#lang"), renderLang],
   [chanTrack, renderChan],
   [$("#ask2"), renderAsk],
-  [$("#arch"), renderArch],
+  [$("#bee"), renderBee],
+  [$("#before"), renderBefore],
+  [$("#anatomy"), renderAnatomy],
+  [$("#automaton"), renderAutomaton],
 ];
 const l1 = $(".hero .l1"), l2 = $(".hero .l2"), heroFoot = $(".hero-foot");
 let ticking = false;
@@ -360,6 +587,7 @@ function onScroll() {
     const r = t.getBoundingClientRect();
     if (r.bottom > -innerHeight && r.top < innerHeight * 2) f(progress(t));
   }
+  renderChap();
   $("#prog").style.width = `${clamp(scrollY / (document.documentElement.scrollHeight - innerHeight)) * 100}%`;
 }
 addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
@@ -372,6 +600,7 @@ $$(".reveal").forEach((r) => io.observe(r));
 
 // klavye: sahneler arasında
 addEventListener("keydown", (e) => {
+  if (/^[1-6]$/.test(e.key)) return goChapter(Number(e.key) - 1);
   if (!["ArrowDown", "ArrowUp", "PageDown", "PageUp", " "].includes(e.key)) return;
   e.preventDefault();
   const dir = ["ArrowUp", "PageUp"].includes(e.key) ? -1 : 1;

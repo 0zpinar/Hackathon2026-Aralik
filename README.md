@@ -26,7 +26,7 @@ scripts/dev.sh          # kurar (venv, Rust modülü, qwen3:4b, web) ve http://1
 | `/` | Ayrıntılı YKİ: harita, sohbet, dil röntgeni, kanal ve A/B, gramer, deney |
 | `/sade` | Sade YKİ: yavaş demo (×2, her sahnede 8 sn bekleme), karar kartı |
 | `/sunum` | Bölüm bölüm jüri sunumu |
-| `/sunum-sade` | Kaydırdıkça değişen görsel anlatım |
+| `/sunum-sade` | Kaydırdıkça değişen görsel anlatım (6 bölüm: giriş ve arı sürüsü, daha önce, gramer ve otomat, kazanç, demo, kapanış; 1–6 tuşları bölüme atlar) |
 
 YKİ'ye açık bir soru varken simülasyon durur ve operatörün kararını bekler (`POST /api/hold {"decision": false}` ile kapatılır).
 Harita önbelleği repoda yok: ilk kurulumda internet varken `.venv/bin/python server/mapcache.py` çalıştırın.
