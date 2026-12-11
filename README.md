@@ -82,6 +82,12 @@ Okuma: Karıştırma yokken iki dil aynı işi yapıyor, TSG ~27 kat az bayt kul
 
 Sınırlar: kanal modeli analitik (gerçek telsiz ölçümü değil); JSON sürüsü FEC kullanmıyor (gerçek sistemlerde JSON da bir FEC'li bağlantı katmanının üstünden gidebilir, ama bayt sayısı yine ~20 kat fazla). MAVLink TUNNEL zarfı yazılmadı.
 
+### Karar raporundan alınanlar
+
+Histerezisli lehçe seçimi (±1.5 dB), alıcı tarafı emniyet kapısı, ACİL'de emniyetli irtifa (60 m), kayıpsız irtifa,
+açık PAD alanı ve İHA içi köprü için MAVLink v2 TUNNEL çerçevesi eklendi. Daha güçlü Reed-Solomon (2/6/8) ölçüldü
+ve reddedildi. Ayrıntı: [docs/karar-raporu-degerlendirmesi.md](docs/karar-raporu-degerlendirmesi.md).
+
 ## Demo paketi
 
 - **İnternetsiz harita:** `python server/mapcache.py` Antakya alanını (~10 MB) `data/mapcache/` altına indirir. Sunucu haritayı yalnızca buradan verir; `MAP_OFFLINE=1` ile hiç internete çıkmaz.

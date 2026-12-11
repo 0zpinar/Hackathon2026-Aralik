@@ -99,8 +99,11 @@ mod py {
                 let (p, lossy) = tsg::prune(&s, d);
                 let (payload, fields, nbits) = tsg::encode(&p, d);
                 let f = tsg::frame(&payload, d);
+                let tun = tsg::mavlink_tunnel(&payload, 1, 191, 0);
                 serde_json::json!({"dialect": d, "text": p.to_string(), "lossy": lossy, "payload_bits": nbits,
-                    "frame_bytes": f.len(), "fields": fields})
+                    "payload_bytes": payload.len(), "frame_bytes": f.len(), "fields": fields,
+                    "tunnel_bytes": tun.len(),
+                    "tunnel_hex": tun.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")})
             })
             .collect();
         Ok(serde_json::json!({

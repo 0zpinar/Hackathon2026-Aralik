@@ -465,6 +465,11 @@ pub enum Dialect {
     Acil,
 }
 
+/// Lehçe eşiklerindeki histerezis bandı (dB).
+pub const HYST_DB: f64 = 1.5;
+/// Minimum emniyetli irtifa (m): irtifası budanmış RELAY alıcıda bu irtifayla uygulanır.
+pub const MSA_M: i32 = 60;
+
 pub const DIALECTS: [Dialect; 3] = [Dialect::Tam, Dialect::Taktik, Dialect::Acil];
 
 impl Dialect {
@@ -486,7 +491,21 @@ impl Dialect {
             Dialect::Acil => "ACİL MİKRO-SÖZDİZİMİ",
         }
     }
-    /// Kanal SNR tahminine göre lehçe.
+    /// Histerezisli lehçe seçimi: eşik çevresinde (±HYST_DB) titremeyi önler.
+    /// Daha zengin lehçeye ancak SNR eşiği HYST_DB aşınca, daha yoksula ancak
+    /// eşiğin HYST_DB altına düşünce geçilir; arada mevcut lehçe korunur.
+    pub fn for_snr_hyst(snr_db: f64, prev: Dialect) -> Dialect {
+        let up = Dialect::for_snr(snr_db - HYST_DB);
+        let down = Dialect::for_snr(snr_db + HYST_DB);
+        if (up as u8) < (prev as u8) {
+            up
+        } else if (down as u8) > (prev as u8) {
+            down
+        } else {
+            prev
+        }
+    }
+    /// Kanal SNR tahminine göre lehçe (histerezissiz).
     pub fn for_snr(snr_db: f64) -> Dialect {
         if snr_db >= 10.0 {
             Dialect::Tam
@@ -588,8 +607,8 @@ fn quant(k: Key, d: Dialect) -> (u32, fn(i32) -> u32, fn(u32) -> i32) {
         (Key::Conf | Key::Bat, _) => (4, |v| ((v.clamp(0, 100) as f64) * 15.0 / 100.0).round() as u32, |x| (x as f64 * 100.0 / 15.0).round() as i32),
         (Key::Dist, Dialect::Tam) => (8, |v| ((v.clamp(0, 1500) as f64) / 10.0).round().min(255.0) as u32, |x| x as i32 * 10),
         (Key::Dist, _) => (4, |v| ((v.clamp(0, 1500) as f64) / 100.0).round() as u32, |x| x as i32 * 100),
-        (Key::Alt, Dialect::Tam) => (7, |v| v.clamp(0, 127) as u32, |x| x as i32),
-        (Key::Alt, _) => (4, |v| ((v.clamp(0, 127) as f64) / 10.0).round().min(15.0) as u32, |x| x as i32 * 10),
+        // İrtifa emniyet alanıdır: her lehçede 1 m adımla kayıpsız (0..127 m, 7 bit).
+        (Key::Alt, _) => (7, |v| v.clamp(0, 127) as u32, |x| x as i32),
         (Key::Snr, Dialect::Tam) => (7, |v| (v.clamp(-40, 40) + 64) as u32, |x| x as i32 - 64),
         (Key::Snr, _) => (4, |v| (((v.clamp(-40, 40) + 40) as f64) / 5.0).round().min(15.0) as u32, |x| x as i32 * 5 - 40),
     }
@@ -744,6 +763,11 @@ pub fn encode(s: &Sentence, d: Dialect) -> (Vec<u8>, Vec<Field>, usize) {
         }
     }
     let n = w.nbits;
+    let pad = (8 - n % 8) % 8;
+    if pad > 0 {
+        // Bayt sınırına dolgu; röntgende açıkça gösterilir: Σ bit = bayt × 8.
+        w.fields.push(Field { f: "PAD".into(), n: pad as u32, v: "0".repeat(pad) });
+    }
     (w.bytes, w.fields, n)
 }
 
@@ -816,6 +840,43 @@ pub fn deframe(f: &[u8]) -> Result<(Sentence, Dialect), String> {
     Err("çerçeve çözülemedi (hata düzeltme kapasitesi aşıldı)".into())
 }
 
+// ------------------------------------------------------------------ İHA içi köprü: MAVLink v2 TUNNEL
+/// Havada yalnız ham TSG çerçevesi uçar. Alıcı İHA'nın görev bilgisayarı çözdüğü yükü
+/// otopilota/YKİ yazılımına UART üzerinden MAVLink v2 TUNNEL (#385) içinde iletir.
+pub const TUNNEL_MSG_ID: u32 = 385;
+const TUNNEL_CRC_EXTRA: u8 = 147;
+/// Özel kullanım için seçilen yük tipi (MAVLink kayıtlı değil).
+pub const TUNNEL_PAYLOAD_TYPE: u16 = 32768;
+
+fn crc_x25(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    for &b in data {
+        let mut t = b ^ (crc & 0xFF) as u8;
+        t ^= t << 4;
+        crc = (crc >> 8) ^ ((t as u16) << 8) ^ ((t as u16) << 3) ^ ((t as u16) >> 4);
+    }
+    crc
+}
+
+/// TSG yükünü MAVLink v2 TUNNEL çerçevesine sarar (sondaki sıfırlar v2 kuralıyla kırpılır).
+pub fn mavlink_tunnel(payload: &[u8], sysid: u8, compid: u8, seq: u8) -> Vec<u8> {
+    assert!(payload.len() <= 128);
+    let mut body = Vec::with_capacity(5 + 128);
+    body.extend_from_slice(&TUNNEL_PAYLOAD_TYPE.to_le_bytes());
+    body.extend_from_slice(&[0, 0, payload.len() as u8]); // hedef sistem, hedef bileşen, uzunluk
+    body.extend_from_slice(payload);
+    while body.len() > 1 && body.last() == Some(&0) {
+        body.pop();
+    }
+    let mut f = vec![0xFD, body.len() as u8, 0, 0, seq, sysid, compid];
+    f.extend_from_slice(&TUNNEL_MSG_ID.to_le_bytes()[..3]);
+    f.extend_from_slice(&body);
+    let mut c = f[1..].to_vec();
+    c.push(TUNNEL_CRC_EXTRA);
+    f.extend_from_slice(&crc_x25(&c).to_le_bytes());
+    f
+}
+
 // ------------------------------------------------------------------ JSON karşılığı (A/B için)
 /// Aynı mesajın tipik JSON/REST tarzı gösterimi (karşılaştırma için).
 pub fn to_json_msg(s: &Sentence, id: u64, t: f64) -> String {
@@ -845,7 +906,10 @@ fn act_tr(a: &Act, invite: bool) -> String {
         Verb::LowBat => format!("Bataryam kritik{}, üsse dönüyorum.", v.map(|x| format!(" (%{x})")).unwrap_or_default()),
         Verb::Handoff => format!("{c} görevimi devrediyorum, kim alır?"),
         Verb::Escalate => format!("{c} için sürüde yardım bulamadım{}, YKİ'ye iletiyorum.", v.map(|x| format!(" (güven %{x})")).unwrap_or_default()),
-        Verb::Relay => format!("Röle ol{}.", v.map(|x| format!(", {x} m irtifada")).unwrap_or_default()),
+        Verb::Relay => match v {
+            Some(x) => format!("Röle ol, {x} m irtifada."),
+            None => format!("Röle ol (irtifa yok → emniyetli irtifa {MSA_M} m)."),
+        },
         Verb::Rtl => "Üsse dön.".into(),
         Verb::Scan => format!("{c} hücresini öncelikle tara."),
     }
@@ -1017,6 +1081,59 @@ mod tests {
             f[1] ^= 0x3C; // t+1. hata → çözülmemeli ya da farklı çıkmalı
             assert!(deframe(&f).map(|x| x.0 != clean).unwrap_or(true));
         }
+    }
+
+    #[test]
+    fn taktik_and_acil_survive_scattered_byte_errors() {
+        // t = ecc/2 farklı bayta dağılmış birer bit hatası onarılmalı (TAKTİK 2, ACİL 3).
+        // ecc 2/6/8 de denendi: A/B deneyinde teslimi artırmadı, telsiz baytını %20 artırdı.
+        let a = parse("U2>* HELP @C3 conf=62").unwrap();
+        for d in [Dialect::Taktik, Dialect::Acil] {
+            let k = d.ecc() / 2;
+            let (p, _) = prune(&a, d);
+            let mut f = frame(&encode(&p, d).0, d);
+            let clean = deframe(&f).unwrap().0;
+            for i in 0..k {
+                let n = f.len();
+                f[i * 3 % n] ^= 1 << i;
+            }
+            assert_eq!(deframe(&f).unwrap().0, clean, "{d:?}");
+        }
+    }
+
+    #[test]
+    fn altitude_is_lossless_and_pad_is_explicit() {
+        let a = parse("Y>U1 RELAY alt=63").unwrap();
+        for d in [Dialect::Tam, Dialect::Taktik] {
+            let (bytes, fields, _) = encode(&a, d);
+            assert_eq!(decode_payload(&bytes).unwrap().0.main_act().arg, Some(63), "{d:?}");
+            let sum: u32 = fields.iter().map(|f| f.n).sum();
+            assert_eq!(sum as usize, bytes.len() * 8, "{d:?}: Σ bit = bayt × 8");
+        }
+        // ACİL irtifayı budar; alıcı emniyetli irtifayı uygular.
+        let (p, lossy) = prune(&a, Dialect::Acil);
+        assert!(lossy && p.main_act().arg.is_none());
+        assert!(turkish(&p).contains(&MSA_M.to_string()));
+    }
+
+    #[test]
+    fn dialect_hysteresis_prevents_flapping() {
+        use Dialect::*;
+        assert_eq!(Dialect::for_snr_hyst(10.5, Taktik), Taktik); // eşiği yeni geçti: bekle
+        assert_eq!(Dialect::for_snr_hyst(11.6, Taktik), Tam);
+        assert_eq!(Dialect::for_snr_hyst(9.0, Tam), Tam);
+        assert_eq!(Dialect::for_snr_hyst(8.4, Tam), Taktik);
+        assert_eq!(Dialect::for_snr_hyst(-5.0, Tam), Acil);
+        assert_eq!(Dialect::for_snr_hyst(-1.0, Acil), Acil);
+        assert_eq!(Dialect::for_snr_hyst(20.0, Acil), Tam);
+    }
+
+    #[test]
+    fn mavlink_tunnel_matches_pymavlink() {
+        // pymavlink 2.x ile üretilen başvuru çerçevesi (sysid 1, compid 191, seq 0).
+        let f = mavlink_tunnel(&[0x12, 0x34, 0xAB, 0x00, 0x05], 1, 191, 0);
+        let hex: Vec<String> = f.iter().map(|b| format!("{b:02X}")).collect();
+        assert_eq!(hex.join(" "), "FD 0A 00 00 00 01 BF 81 01 00 00 80 00 00 05 12 34 AB 00 05 80 38");
     }
 
     #[test]

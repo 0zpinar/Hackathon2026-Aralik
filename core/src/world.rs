@@ -221,6 +221,10 @@ pub struct World {
     bytes_json: usize,
     bytes_tr: usize,
     dialect_n: [u32; 3],
+    /// Histerezisli lehçe seçiminin son hâli.
+    dialect: Dialect,
+    /// Alıcıda emniyet kapısından dönen çerçeveler.
+    rx_rejected: u32,
     lossy_n: u32,
     t_last_true_confirm: Option<f64>,
     pub done: bool,
@@ -334,6 +338,8 @@ impl World {
             bytes_json: 0,
             bytes_tr: 0,
             dialect_n: [0; 3],
+            dialect: Dialect::Tam,
+            rx_rejected: 0,
             lossy_n: 0,
             t_last_true_confirm: None,
             done: false,
@@ -798,20 +804,33 @@ impl World {
             let json_len = tsg::to_json_msg(&o.s, o.id, o.t).len();
             let (s, dialect, lossy, frame_len, ecc_t, info) = match self.cfg.wire {
                 Wire::Grammar => {
-                    let d = Dialect::for_snr(self.channel.snr_db());
+                    let d = Dialect::for_snr_hyst(self.channel.snr_db(), self.dialect);
+                    self.dialect = d;
                     let (p, lossy) = tsg::prune(&o.s, d);
                     let (payload, fields, nbits) = tsg::encode(&p, d);
                     let f = tsg::frame(&payload, d);
                     let decoded = tsg::deframe(&f).map(|x| x.0).unwrap_or(p.clone());
+                    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ");
                     let info = if self.cfg.emit_events {
+                        let tun = tsg::mavlink_tunnel(&payload, (o.from.min(250) + 1) as u8, 191, (o.id % 256) as u8);
                         json!({
                             "payload_bits": nbits, "payload_bytes": payload.len(), "fields": fields,
-                            "hex": f.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
-                            "ast": tsg::tree(&decoded), "full": o.s.to_string(),
+                            "hex": hex(&f), "ast": tsg::tree(&decoded), "full": o.s.to_string(),
+                            "tunnel_hex": hex(&tun), "tunnel_bytes": tun.len(),
                         })
                     } else {
                         Value::Null
                     };
+                    // Alıcı tarafı emniyet kapısı: çözülen cümle de denetimden geçmeli.
+                    if let Err(e) = tsg::check(&decoded, self.drones.len()) {
+                        self.rx_rejected += 1;
+                        let mut info = info;
+                        if let Value::Object(m) = &mut info {
+                            m.insert("reason".into(), json!(e));
+                        }
+                        self.push_msg_event(&o, Some(&decoded), &[], "rx_reject", 0.0, info);
+                        continue;
+                    }
                     (decoded, Some(d), lossy, f.len(), d.ecc() / 2, info)
                 }
                 Wire::Json => (o.s.clone(), None, false, json_len + 1, 0, Value::Null),
@@ -1193,6 +1212,7 @@ impl World {
             "bytes_tr": self.bytes_tr,
             "dialects": {"tam": self.dialect_n[0], "taktik": self.dialect_n[1], "acil": self.dialect_n[2]},
             "lossy": self.lossy_n,
+            "rx_rejected": self.rx_rejected,
             "t_last_true_confirm": self.t_last_true_confirm,
             "t_done": self.t_done,
             "coverage": self.covered.iter().filter(|c| **c).count() as f64 / self.covered.len() as f64,
@@ -1245,7 +1265,7 @@ impl World {
             "covered": covered, "cells": self.cfg.cells, "cell_m": self.cfg.cell_m,
             "gcs": {"x": self.gcs_pos.0, "y": self.gcs_pos.1, "link": self.gcs_link},
             "channel": {"jam": self.channel.jam, "bad": self.channel.bad, "snr": self.channel.snr_db(),
-                        "rate": self.channel.rate_bps(), "dialect": Dialect::for_snr(self.channel.snr_db()),
+                        "rate": self.channel.rate_bps(), "dialect": self.dialect,
                         "busy_for": (self.chan_free - self.t).max(0.0)},
             "metrics": self.metrics(),
         })

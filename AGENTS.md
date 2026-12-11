@@ -39,7 +39,7 @@ Hepsi repo kökünden.
 ```bash
 scripts/dev.sh                                             # ilk kurulum + sunucu (http://127.0.0.1:8000)
 VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop --release -m core/Cargo.toml   # Rust değişince yeniden derle
-(cd core && cargo test --no-default-features)              # Rust testleri (20)
+(cd core && cargo test --no-default-features)              # Rust testleri (24)
 (cd server && LLM_OFF=1 ../.venv/bin/python -m pytest -q)  # Python testleri (6)
 (cd web && npx tsc -p . && npx vite build)                 # tip denetimi + derleme (4 sayfa)
 .venv/bin/uvicorn app:app --app-dir server --port 8000     # sunucu
@@ -65,7 +65,10 @@ Geliştirirken arayüz için `cd web && npx vite` (5173) kullanılabilir; `/api`
 ## Değişmezler (bozmayın)
 
 - **Telsize giden her cümle ayrıştırıcıdan ve `check` emniyet kontrolünden geçer.** LLM yalnız cümle *önerir*; geçersiz cümle reddedilir, bir kez hata mesajıyla yeniden denenir, sonra kural tabanlı yedeğe düşülür (`mediator.command_to_sentences`).
-- **Lehçe başlıkta yazmaz.** Alıcı her lehçenin hata düzeltme uzunluğunu dener, CRC-8'i tutanı kabul eder. Lehçe eşikleri: SNR ≥ 10 → TAM, ≥ 0 → TAKTİK, aksi ACİL.
+- **Lehçe başlıkta yazmaz.** Alıcı her lehçenin hata düzeltme uzunluğunu dener, CRC-8'i tutanı kabul eder. Lehçe eşikleri: SNR ≥ 10 → TAM, ≥ 0 → TAKTİK, aksi ACİL; seçim ±1.5 dB histerezislidir (`for_snr_hyst`).
+- **Emniyet iki taraflıdır:** alıcı çözdüğü cümleyi yeniden `check`'ten geçirir (`rx_reject`). İrtifa her lehçede kayıpsızdır; ACİL'de düşen irtifa yerine `MSA_M` uygulanır.
+- **Reed-Solomon 2/4/6 bayt ölçümle seçildi;** 2/6/8 A/B'de daha kötü çıktı. Değiştirecekseniz `experiment_ab.py` ile ölçün.
+- **Havada MAVLink başlığı yok.** `mavlink_tunnel` yalnız İHA içi UART köprüsü içindir; pymavlink başvuru çerçevesiyle test edilir.
 - **YKİ cevapları da telsizden cümle olarak gider** (`Y>U3 GO @L3` gibi); doğrudan dünya durumunu değiştirmeyin.
 - **İkiz JSON sürüsü** aynı tohum, karıştırma ve bağlantıyla koşar; karşılaştırmayı adil tutmak için ikisine aynı olayları uygulayın (`/api/jam`, `/api/link`, demo sahneleri).
 - **Demo tohumu 17** sahnelerle birlikte seçildi. `demo.TIMELINE`'ı değiştirirseniz `demo.find_seed()` ile yeniden kontrol edin.

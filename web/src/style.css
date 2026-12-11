@@ -218,3 +218,4 @@ table.fields i { display: inline-block; width: 8px; height: 8px; border-radius: 
 .okline { color: var(--lime); font-size: 12px; margin: 6px 0; }
 .analyze p { margin: 6px 0; font-size: 12px; color: var(--ink-dim); }
 .analyze code { font-size: 11px; color: var(--lime); }
+.proof b.bad { color: var(--red); }

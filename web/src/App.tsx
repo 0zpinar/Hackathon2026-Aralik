@@ -27,7 +27,7 @@ export type Field = { f: string; n: number; v: string };
 export type TreeNode = { n: string; k: string; c?: TreeNode[] };
 export type MsgEv = {
   type: "msg"; id: number; t: number; t0: number; text: string; tr: string; verb: string; from: number; dst: string;
-  recv: number[]; status: "ok" | "lost" | "ttl" | "no_link"; lat: number; dialect?: Dialect | null; frame_bytes?: number;
+  recv: number[]; status: "ok" | "lost" | "ttl" | "no_link" | "rx_reject"; tunnel_hex?: string; tunnel_bytes?: number; reason?: string; lat: number; dialect?: Dialect | null; frame_bytes?: number;
   json_bytes?: number; payload_bits?: number; payload_bytes?: number; fields?: Field[]; hex?: string; ast?: TreeNode;
   full?: string; lossy?: boolean; airtime?: number;
 };
@@ -56,7 +56,7 @@ const DIALECT_INFO: Record<Dialect, { label: string; color: string; note: string
   taktik: { label: "TAKTİK LEHÇE", color: "#e8c547", note: "meta ve 2. koşul budandı, 4 bit değerler · RS t=2" },
   acil: { label: "ACİL MİKRO-SÖZDİZİMİ", color: "#ff5d73", note: "yalnız fiil + yer · RS t=3" },
 };
-const STATUS_ICON: Record<string, string> = { ok: "✓", lost: "✗", ttl: "⛔", no_link: "⛔" };
+const STATUS_ICON: Record<string, string> = { ok: "✓", lost: "✗", ttl: "⛔", no_link: "⛔", rx_reject: "⛔" };
 const POLICY_TR: Record<string, string> = { ours: "Konuşan İHA (bizim)", each_asks: "Her İHA ayrı soruyor", never_ask: "Hiç sormayan" };
 export const STATE_TR: Record<string, string> = { scanning: "tarıyor", verifying: "doğruluyor", returning: "üsse dönüyor", landed: "indi", crashed: "düştü" };
 const M_PER_DEG_LAT = 111320;
@@ -603,18 +603,24 @@ function Xray({ m }: { m: MsgEv }) {
           <table className="fields">
             <tbody>
               {m.fields.map((f, i) => (
-                <tr key={i}><td><i style={{ background: FIELD_COLORS[i % FIELD_COLORS.length] }} />{f.f}</td><td>{f.v}</td><td>{f.n} bit</td></tr>
+                <tr key={i}><td><i style={{ background: f.f === "PAD" ? "#475569" : FIELD_COLORS[i % FIELD_COLORS.length] }} />{f.f}</td><td>{f.v}</td><td>{f.n} bit</td></tr>
               ))}
             </tbody>
           </table>
-          <p className="hint">Yük {total} bit = {m.payload_bytes} bayt + CRC-8 + Reed-Solomon → çerçeve {m.frame_bytes} bayt</p>
+          <p className="hint">Yük {total} bit (dolgu dahil) = {m.payload_bytes} bayt + CRC-8 + Reed-Solomon → havada {m.frame_bytes} bayt</p>
           <p className="hex"><code>{m.hex}</code></p>
+          {m.tunnel_hex && (
+            <>
+              <p className="hint">İHA içi köprü (UART, havada taşınmaz): MAVLink v2 TUNNEL #385 → {m.tunnel_bytes} bayt</p>
+              <p className="hex"><code>{m.tunnel_hex}</code></p>
+            </>
+          )}
         </>
       )}
       <div className="proof">
         JSON: <b>{m.json_bytes} B</b> → TSG: <b>{m.frame_bytes} B</b>{saving > 0 && <> (<b>%{saving.toFixed(1)}</b> tasarruf)</>}
-        {" · "}Emniyet: <b className="ok">GEÇTİ</b>
-        {" · "}{m.status === "ok" ? `teslim ${m.lat.toFixed(2)} sn, alıcı: ${m.recv.map((r) => (r < 0 ? "YKİ" : `U${r + 1}`)).join(", ")}` : m.status === "lost" ? "kanalda kayboldu" : "kanal sırasında zaman aşımı"}
+        {" · "}Emniyet: {m.status === "rx_reject" ? <b className="bad">Alıcıda reddedildi ({m.reason})</b> : <b className="ok">Gönderici + alıcı GEÇTİ</b>}
+        {" · "}{m.status === "ok" ? `teslim ${m.lat.toFixed(2)} sn, alıcı: ${m.recv.map((r) => (r < 0 ? "YKİ" : `U${r + 1}`)).join(", ")}` : m.status === "lost" ? "kanalda kayboldu" : m.status === "rx_reject" ? "uygulanmadı" : "kanal sırasında zaman aşımı"}
       </div>
     </div>
   );
