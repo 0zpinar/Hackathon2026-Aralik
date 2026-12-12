@@ -6,7 +6,7 @@ Operatörün doğal Türkçe emrini **LangGraph + NVIDIA Nemotron API** çoklu-a
 - **5 formasyon:** Üçgen (`TRIANGLE`), Daire (`CIRCLE`), Kare (`SQUARE`), Çizgi (`LINE`), V (`VFORM`) + canlı formasyon onarımı (*"İHA-2 üsse dönsün ama üçgen bozulmasın"*).
 - **3 dinamik görev modu:** Arama-Kurtarma Taraması (`SAR` — 5 paralel koridor, 3B tarama konileri, `FOUND`/`ACK` kazazede tespiti ve doğrulaması), Çevre Devriyesi (`PATROL`), Keşif Yayılımı (`DISPERSE`).
 - **Çift koruma (Emniyet + Anti-Halüsinasyon):** 15–120 m irtifa, ±250 m geofence, ≥15 m çarpışma ayrımı; sistemde olmayan isteklerde (ör. *"Yıldız çiz"*) uydurma yapmadan LangGraph koşullu red (`DESTEKLENMEYEN KOMUT`).
-- **3 katmanlı dayanıklı AI:** NVIDIA Nemotron NIM API (bulut) → yerel Ollama (afet/kenar AI) → deterministik yedek (0 ms).
+- **3 katmanlı dayanıklı AI:** NVIDIA Nemotron NIM API (bulut) → yerel Ollama (afet/kenar AI) → deterministik yedek (<5 ms).
 
 ## Hızlı Başlatma
 

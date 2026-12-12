@@ -45,6 +45,11 @@ class Runtime:
         self.history: list[dict[str, Any]] = []
         self.last_plan: dict[str, Any] | None = None
         self.busy: bool = False
+        self._plan_seq: int = 0
+
+    def next_plan_id(self) -> int:
+        self._plan_seq += 1
+        return self._plan_seq
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -79,7 +84,12 @@ async def sim_loop() -> None:
     while True:
         t0 = time.time()
         try:
+            prev_seq_idx = RT.fleet.seq_idx
             RT.fleet.step(TICK)
+            if RT.fleet.sequence and RT.fleet.seq_idx != prev_seq_idx:
+                stage_plan = dict(RT.fleet.sequence[RT.fleet.seq_idx]["plan"])
+                stage_plan["plan_id"] = RT.next_plan_id()
+                RT.last_plan = stage_plan
             await broadcast()
         except Exception:
             log.exception("sim_loop")
@@ -105,6 +115,10 @@ class ModeIn(BaseModel):
     mode: str  # "sitl" | "internal"
 
 
+class CrashIn(BaseModel):
+    drone: int | None = None
+
+
 @app.get("/api/health")
 async def health():
     return {"ok": True, "mode": RT.fleet.mode, "llm": planner.llm_status()}
@@ -119,7 +133,10 @@ async def chat(inp: ChatIn):
     await broadcast()
     try:
         st = RT.fleet.snapshot()
-        plan = await asyncio.to_thread(planner.run_plan, text, st["drones"], st["active_formation"])
+        plan = await asyncio.to_thread(
+            planner.run_plan, text, st["drones"], st["active_formation"], st.get("active_mission")
+        )
+        plan["plan_id"] = RT.next_plan_id()
         RT.last_plan = plan
         if plan["approved"]:
             RT.fleet.apply_plan(plan)
@@ -134,6 +151,48 @@ async def chat(inp: ChatIn):
         })
         RT.history = RT.history[-40:]
         return {"ok": True, "plan": plan}
+    finally:
+        RT.busy = False
+        await broadcast()
+
+
+@app.post("/api/crash")
+async def crash(inp: CrashIn | None = None):
+    RT.busy = True
+    await broadcast()
+    try:
+        st = RT.fleet.snapshot()
+        drones = st["drones"]
+        alive = [d["id"] for d in drones if d["state"] != "crashed"]
+        if not alive:
+            return {"ok": False, "error": "Düşürülecek aktif İHA kalmadı"}
+        req_id = inp.drone if (inp and inp.drone in alive) else None
+        if req_id is None:
+            af = st.get("active_formation")
+            if af and af.get("members"):
+                act = [m for m in af["members"] if m in alive]
+                req_id = act[1] if len(act) >= 2 else (act[0] if act else alive[0])
+            else:
+                req_id = 2 if 2 in alive else alive[0]
+        cmd = f"İHA-{req_id} düştü, diğerleri görevi devralsın"
+        plan = await asyncio.to_thread(
+            planner.run_plan, cmd, drones, st["active_formation"], st.get("active_mission")
+        )
+        plan["plan_id"] = RT.next_plan_id()
+        RT.last_plan = plan
+        if plan["approved"]:
+            RT.fleet.apply_plan(plan)
+        RT.history.append({
+            "t": round(RT.fleet.t, 1),
+            "user_text": cmd,
+            "approved": plan["approved"],
+            "summary": plan["summary"],
+            "llm_source": plan["llm_source"],
+            "total_ms": plan["total_ms"],
+            "sentences": [s["text"] for s in plan["sentences"]],
+        })
+        RT.history = RT.history[-40:]
+        return {"ok": True, "plan": plan, "crashed_id": plan.get("crashed_id") or req_id}
     finally:
         RT.busy = False
         await broadcast()

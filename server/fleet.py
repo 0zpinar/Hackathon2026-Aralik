@@ -81,7 +81,7 @@ class DroneState:
     vz: float = 0.0
     yaw: float = 0.0
     battery: float = 98.0
-    state: str = "hover"  # hover | moving | returning | landed
+    state: str = "hover"  # hover | moving | returning | landed | crashed
     mode: str = "GUIDED"
     role: str = "Hazır"
     target: tuple[float, float, float] | None = None
@@ -218,6 +218,31 @@ class FleetManager:
             d.bubble_at = self.t
         return msg
 
+    def crash_drone(self, uid: int) -> None:
+        """Seçili İHA'yı kritik arıza (FAILSAFE / DÜŞTÜ) durumuna geçirir."""
+        if not (1 <= uid <= len(self.drones)):
+            return
+        d = self.drones[uid - 1]
+        if d.state == "crashed":
+            return
+        cx = max(-250, min(250, round(d.x)))
+        cy = max(-250, min(250, round(d.y)))
+        self._emit_tsg(f"U{uid}>* WEAKSIG @x{cx},y{cy} snr=-40 [pri=3]", role="KRİTİK ARIZA")
+        d.state = "crashed"
+        d.mode = "FAILSAFE"
+        d.role = "DÜŞTÜ · Devre Dışı"
+        d.battery = 0.0
+        d.scanning = False
+        d.waypoints = []
+        d.wp_idx = 0
+        d.loop_wps = False
+        d.arrived_sent = True
+        d.target = (d.x, d.y, 0.4)
+        d.bubble = {"code": f"U{uid}>* FAILSAFE · DÜŞTÜ", "tr": "Kritik arıza — görev devrediliyor!"}
+        d.bubble_at = self.t
+        if self._sitl:
+            self._sitl.land_emergency(uid)
+
     def apply_plan(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
         """Onaylı LangGraph + TSG v2 planını (veya çok aşamalı zinciri) filoya uygular."""
         if not plan.get("approved"):
@@ -240,28 +265,40 @@ class FleetManager:
         if not plan.get("approved"):
             return emitted
 
+        prev_was_sar = bool(self.active_mission and self.active_mission.get("type") == "SAR" and self.targets)
+        prev_started = self._mission_started_at
+
+        if plan.get("crashed_id") is not None:
+            self.crash_drone(int(plan["crashed_id"]))
+
         self.active_formation = plan.get("new_formation")
         self.active_mission = plan.get("new_mission")
-        self._mission_started_at = self.t
         if self.active_mission and self.active_mission.get("type") == "SAR":
-            cx = float(self.active_mission.get("cx", 0))
-            cy = float(self.active_mission.get("cy", 0))
-            r = float(self.active_mission.get("radius", 100))
-            # 3 adet afet kazazede/termal hedefi (arama koridorları üzerinde)
-            self.targets = [
-                {"id": 1, "label": "Kazazede #1", "x": round(cx - r * 0.52), "y": round(cy + r * 0.18), "status": "hidden", "found_by": None, "found_at": None},
-                {"id": 2, "label": "Kazazede #2", "x": round(cx + r * 0.04), "y": round(cy - r * 0.28), "status": "hidden", "found_by": None, "found_at": None},
-                {"id": 3, "label": "Kazazede #3", "x": round(cx + r * 0.54), "y": round(cy + r * 0.34), "status": "hidden", "found_by": None, "found_at": None},
-            ]
+            if prev_was_sar:
+                self._mission_started_at = prev_started
+            else:
+                self._mission_started_at = self.t
+                cx = float(self.active_mission.get("cx", 0))
+                cy = float(self.active_mission.get("cy", 0))
+                r = float(self.active_mission.get("radius", 100))
+                # 3 adet afet kazazede/termal hedefi (arama koridorları üzerinde)
+                self.targets = [
+                    {"id": 1, "label": "Kazazede #1", "x": round(cx - r * 0.52), "y": round(cy + r * 0.18), "status": "hidden", "found_by": None, "found_at": None},
+                    {"id": 2, "label": "Kazazede #2", "x": round(cx + r * 0.04), "y": round(cy - r * 0.28), "status": "hidden", "found_by": None, "found_at": None},
+                    {"id": 3, "label": "Kazazede #3", "x": round(cx + r * 0.54), "y": round(cy + r * 0.34), "status": "hidden", "found_by": None, "found_at": None},
+                ]
         else:
+            self._mission_started_at = self.t
             self.targets = []
 
         shape_lbl = (self.active_formation or {}).get("shape") or (self.active_mission or {}).get("type") or "GOREV"
 
         for s_info, assign in zip(plan["sentences"], plan["assignments"]):
-            emitted.append(self._emit_tsg(s_info["text"], role=assign.get("role", "")))
             uid = int(assign["drone"])
             d = self.drones[uid - 1]
+            if d.state == "crashed":
+                continue
+            emitted.append(self._emit_tsg(s_info["text"], role=assign.get("role", "")))
             act = assign["action"]
             d.role = assign.get("role", d.role)
             d.waypoints = []
@@ -329,7 +366,7 @@ class FleetManager:
         for tgt in self.targets:
             if tgt["status"] == "hidden":
                 for d in self.drones:
-                    if not d.scanning:
+                    if not d.scanning or d.state == "crashed":
                         continue
                     if math.hypot(d.x - tgt["x"], d.y - tgt["y"]) <= 26.0:
                         tgt["status"] = "detected"
@@ -340,7 +377,8 @@ class FleetManager:
             elif tgt["status"] == "detected" and tgt["found_at"] is not None:
                 if self.t - float(tgt["found_at"]) >= 2.2:
                     tgt["status"] = "confirmed"
-                    peer_id = ((int(tgt["found_by"] or 1)) % len(self.drones)) + 1
+                    healthy_peers = [d.id for d in self.drones if d.state != "crashed" and d.id != tgt["found_by"]]
+                    peer_id = healthy_peers[0] if healthy_peers else (int(tgt["found_by"] or 1))
                     self._emit_tsg(f"U{peer_id}>* ACK @HEDEF{tgt['id']}")
 
     def _tick_sequence(self) -> None:
@@ -374,7 +412,7 @@ class FleetManager:
         if self.mode == "sitl" and self._sitl:
             self._sitl.sync_into(self.drones)
             for d in self.drones:
-                if d.target and not d.arrived_sent:
+                if d.state != "crashed" and d.target and not d.arrived_sent:
                     tx, ty, tz = d.target
                     if math.hypot(d.x - tx, d.y - ty) <= 6.0 and abs(d.z - tz) <= 4.0:
                         if not self._advance_waypoint(d):
@@ -395,6 +433,18 @@ class FleetManager:
         max_xy_speed = 18.0
         max_z_speed = 6.5
         for d in self.drones:
+            if d.state == "crashed":
+                d.vx = d.vy = 0.0
+                if d.z > 0.4:
+                    d.vz = -16.0
+                    d.z = max(0.4, d.z + d.vz * dt)
+                else:
+                    d.z = 0.4
+                    d.vz = 0.0
+                if int(self.t * 10) % 4 == 0:
+                    d.trail.append([round(d.x, 1), round(d.y, 1), round(d.z, 1)])
+                    d.trail = d.trail[-55:]
+                continue
             if d.state != "landed":
                 d.battery = max(5.0, round(d.battery - 0.012 * dt, 2))
             if d.target:
@@ -657,9 +707,14 @@ class _SitlBridge:
                 if t["connected"]:
                     d.x, d.y, d.z = t["x"], t["y"], t["z"]
                     d.lat, d.lon = t["lat"], t["lon"]
-                    d.vx, d.vy, d.yaw = t["vx"], t["vy"], t["yaw"]
-                    d.battery = t["battery"]
-                    d.mode = t["mode"]
+                    if d.state == "crashed":
+                        d.vx = d.vy = 0.0
+                        d.mode = "FAILSAFE"
+                        d.battery = 0.0
+                    else:
+                        d.vx, d.vy, d.yaw = t["vx"], t["vy"], t["yaw"]
+                        d.battery = t["battery"]
+                        d.mode = t["mode"]
 
     def goto(self, uid: int, x: float, y: float, alt: float) -> None:
         from pymavlink import mavutil
@@ -696,3 +751,14 @@ class _SitlBridge:
             self._push_log(uid, "MAV", "SET_MODE → RTL")
         except Exception as e:
             log.warning("SITL U%d RTL hatası: %s", uid, e)
+
+    def land_emergency(self, uid: int) -> None:
+        with self._lock:
+            conn = self._conns.get(uid)
+        if not conn:
+            return
+        try:
+            conn.set_mode_apm("LAND")
+            self._push_log(uid, "MAV", "FAILSAFE → ACİL İNİŞ (DÜŞTÜ)")
+        except Exception as e:
+            log.warning("SITL U%d LAND hatası: %s", uid, e)

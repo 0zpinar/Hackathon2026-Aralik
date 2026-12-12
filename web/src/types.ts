@@ -7,7 +7,7 @@ export type Drone = {
   vy: number;
   yaw: number;
   battery: number;
-  state: "hover" | "moving" | "returning" | "landed";
+  state: "hover" | "moving" | "returning" | "landed" | "crashed";
   mode: string;
   role: string;
   scanning?: boolean;
@@ -60,6 +60,8 @@ export type SafetyCheck = {
 };
 
 export type PlanResult = {
+  plan_id?: number;
+  crashed_id?: number | null;
   user_text: string;
   approved: boolean;
   summary: string;

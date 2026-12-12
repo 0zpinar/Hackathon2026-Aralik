@@ -33,7 +33,7 @@ OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 SYSTEM_INTENT_PROMPT = """Sen 5 İHA'lık bir sürüyü yöneten LangGraph görev çözümleme ajanısın.
 Kullanıcının Türkçe emrini SADECE aşağıdaki geçerli JSON nesnesine çevir (başka hiçbir metin yazma):
 {
-  "kind": "formation" | "mission" | "repair_rtl" | "goto" | "rtl" | "hold" | "unsafe_collision" | "unsupported",
+  "kind": "formation" | "mission" | "repair_rtl" | "drone_crash" | "goto" | "rtl" | "hold" | "unsafe_collision" | "unsupported",
   "shape": "TRIANGLE" | "CIRCLE" | "LINE" | "VFORM" | "SQUARE" | null,
   "mission": "SAR" | "PATROL" | "DISPERSE" | null,
   "count": integer veya null (üçgen için varsayılan 3, kare için 4, daire/çizgi/V/görev modları için 5),
@@ -53,6 +53,7 @@ Kurallar:
 - "keşif için dağılın", "acil dağılım", "sektörlere yayılın", "keşif modu" gibi emirlerde kind="mission", mission="DISPERSE", count=5 dön.
 - "aynı noktaya gitsinler / çarpışsınlar / üst üste insinler" gibi bir emirde kind="unsafe_collision" dön.
 - "İHA-2 üsse dönsün ama üçgen bozulmasın" gibi emirlerde kind="repair_rtl", target_drone=2, keep_formation=true dön.
+- "İHA-2 düştü", "İHA-3 arızalandı", "U1 bağlantısı koptu", "bir dron düşerse diğerleri ne yapar" gibi İHA düşmesi / arızası / kaybı durumlarında kind="drone_crash", target_drone=<belirtildiyse 1..5 yoksa null>, keep_formation=true dön.
 - Sadece geçerli JSON döndür."""
 
 
@@ -142,7 +143,11 @@ def llm_status() -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ Deterministik Türkçe niyet çözümleyici (sıfır gecikme yedeği)
-def _fallback_intent(text: str, active_formation: dict[str, Any] | None) -> dict[str, Any]:
+def _fallback_intent(
+    text: str,
+    active_formation: dict[str, Any] | None,
+    active_mission: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     t = text.lower().strip()
     m_drone = re.search(r"(?:iha|İha|u)[-\s]?([1-9])", text, re.I)
     target_drone = int(m_drone.group(1)) if m_drone else None
@@ -187,6 +192,28 @@ def _fallback_intent(text: str, active_formation: dict[str, Any] | None) -> dict
             "target_drone": target_drone,
             "keep_formation": False,
             "summary_tr": "İHA'ların aynı 3D noktaya yönlendirilmesi istendi (emniyet testi).",
+        }
+
+    # İHA düşmesi / kritik arıza / bağlantı kopması telafi senaryosu
+    _crash_keys = (
+        "düştü", "dustu", "düşsün", "dussun", "düşerse", "duserse", "düşme",
+        "arıza", "ariza", "koptu", "çakıldı", "cakildi", "devre dışı", "devre disi",
+        "vuruldu", "kaybedildi", "düşür", "dusur",
+    )
+    if any(w in t for w in _crash_keys):
+        who = f"İHA-{target_drone}" if target_drone else "Aktif bir İHA"
+        return {
+            "kind": "drone_crash",
+            "shape": (active_formation or {}).get("shape"),
+            "mission": (active_mission or {}).get("type"),
+            "count": 5,
+            "cx": (active_formation or active_mission or {}).get("cx", 0),
+            "cy": (active_formation or active_mission or {}).get("cy", 0),
+            "radius": (active_formation or active_mission or {}).get("radius", 65),
+            "alt": alt,
+            "target_drone": target_drone,
+            "keep_formation": True,
+            "summary_tr": f"{who} devre dışı kaldı (DÜŞTÜ) — kalan sağlam İHA'lar görevi otonom devralacak.",
         }
 
     # RTL + formasyon koruma / onarma
@@ -340,12 +367,12 @@ def _fallback_intent(text: str, active_formation: dict[str, Any] | None) -> dict
 def _formation_vertices(shape: str, count: int, cx: int, cy: int, radius: int) -> list[tuple[int, int]]:
     pts: list[tuple[int, int]] = []
     if shape == "TRIANGLE":
-        n = max(3, min(5, count))
+        n = max(2, min(5, count))
         for i in range(n):
             ang = math.radians(90.0 + i * (360.0 / n))
             pts.append((round(cx + radius * math.cos(ang)), round(cy + radius * math.sin(ang))))
     elif shape == "CIRCLE":
-        n = max(3, min(5, count))
+        n = max(2, min(5, count))
         for i in range(n):
             ang = math.radians(90.0 + i * (360.0 / n))
             pts.append((round(cx + radius * math.cos(ang)), round(cy + radius * math.sin(ang))))
@@ -467,6 +494,8 @@ class PlanState(TypedDict, total=False):
     user_text: str
     drones: list[dict[str, Any]]
     active_formation: dict[str, Any] | None
+    active_mission: dict[str, Any] | None
+    crashed_id: int | None
     intent: dict[str, Any]
     llm_source: str
     llm_latency_s: float
@@ -483,12 +512,12 @@ class PlanState(TypedDict, total=False):
     trace: list[dict[str, Any]]
 
 
-ALLOWED_KINDS = {"formation", "mission", "repair_rtl", "goto", "rtl", "hold", "unsafe_collision", "unsupported"}
+ALLOWED_KINDS = {"formation", "mission", "repair_rtl", "drone_crash", "goto", "rtl", "hold", "unsafe_collision", "unsupported"}
 ALLOWED_SHAPES = {"TRIANGLE", "CIRCLE", "LINE", "VFORM", "SQUARE"}
 ALLOWED_MISSIONS = {"SAR", "PATROL", "DISPERSE"}
 SUPPORTED_HINT_TR = (
     "Desteklenenler: üçgen, daire, kare, çizgi, V formasyonu; "
-    "arama-kurtarma, çevre devriyesi, keşif yayılımı; nokta görevi, bekleme ve üsse dönüş."
+    "arama-kurtarma, çevre devriyesi, keşif yayılımı; arıza/düşme telafisi, nokta görevi, bekleme ve üsse dönüş."
 )
 _UNSUPPORTED_HINTS = (
     "yıldız", "yildiz", "star", "kalp", "heart", "altıgen", "altigen",
@@ -502,6 +531,9 @@ _SUPPORTED_HINTS = (
     "v form", "v diz", "v şekl", "vform", "kama",
     "arama", "kurtarma", "kazazede", "enkaz", "tara", "devriye", "çevre", "yörünge", "koru",
     "keşif", "dağıl", "yayıl", "üsse", "eve dön", "rtl", "bekle", "dur", "hold",
+    "düştü", "dustu", "düşsün", "dussun", "düşerse", "duserse", "düşme",
+    "arıza", "ariza", "koptu", "çakıldı", "cakildi", "devre dışı", "devre disi",
+    "vuruldu", "kaybedildi", "düşür", "dusur",
 )
 
 
@@ -550,15 +582,17 @@ def _sanitize_intent(user_text: str, intent: dict[str, Any]) -> dict[str, Any]:
 def _node_parse_intent(state: PlanState) -> PlanState:
     drones = state["drones"]
     af = state.get("active_formation")
+    am = state.get("active_mission")
     ctx = json.dumps(
         {
             "drones": [{"id": d["id"], "x": round(d["x"]), "y": round(d["y"]), "z": round(d["z"]), "bat": round(d["battery"]), "state": d["state"]} for d in drones],
             "active_formation": af,
+            "active_mission": am,
         },
         ensure_ascii=False,
     )
     llm_out, src, lat = _call_nemotron_or_ollama(state["user_text"], ctx)
-    intent = llm_out if llm_out else _fallback_intent(state["user_text"], af)
+    intent = llm_out if llm_out else _fallback_intent(state["user_text"], af, am)
     intent = _sanitize_intent(state["user_text"], intent)
     # Normalleştir
     intent.setdefault("cx", 0)
@@ -580,39 +614,121 @@ def _node_parse_intent(state: PlanState) -> PlanState:
     return {"intent": intent, "llm_source": src, "llm_latency_s": lat, "trace": trace}
 
 
+def _pick_crash_drone(
+    intent: dict[str, Any],
+    drones: list[dict[str, Any]],
+    af: dict[str, Any] | None,
+    am: dict[str, Any] | None,
+) -> int | None:
+    """Düşecek aktif İHA'yı seçer: kullanıcı belirttiyse o, yoksa aktif formasyon/görev üyesi."""
+    by_id = {d["id"]: d for d in drones}
+    airborne = [d["id"] for d in drones if d["state"] not in ("crashed", "landed")]
+    not_crashed = [d["id"] for d in drones if d["state"] != "crashed"]
+    pool = airborne or not_crashed
+    if not pool:
+        return None
+    req = intent.get("target_drone")
+    if req is not None:
+        rid = int(req)
+        if rid in by_id and by_id[rid]["state"] != "crashed":
+            return rid
+    if af and af.get("members"):
+        active_members = [m for m in af["members"] if m in pool]
+        if len(active_members) >= 2:
+            return active_members[1]
+        if active_members:
+            return active_members[0]
+    if 2 in pool:
+        return 2
+    return pool[0]
+
+
 def _node_inspect_swarm(state: PlanState) -> PlanState:
     intent = state["intent"]
     drones = state["drones"]
     af = state.get("active_formation")
+    am = state.get("active_mission")
     cx, cy = float(intent.get("cx") or 0), float(intent.get("cy") or 0)
     kind = intent["kind"]
 
+    already_crashed = {d["id"] for d in drones if d["state"] == "crashed"}
     healthy = [d for d in drones if d["state"] not in ("landed", "crashed") and d["battery"] >= 20.0]
     healthy.sort(key=lambda d: (math.hypot(d["x"] - cx, d["y"] - cy) - d["battery"] * 0.5))
 
     selected: list[int] = []
     standby: list[int] = []
+    crashed_id: int | None = None
 
-    if kind == "formation":
+    if kind == "drone_crash":
+        crashed_id = _pick_crash_drone(intent, drones, af, am)
+        if crashed_id is None:
+            detail = "Sürüde düşürülecek aktif İHA kalmadı — sıfırlayarak yeniden başlatın."
+        else:
+            inactive = already_crashed | {crashed_id}
+            rem_healthy = [d for d in drones if d["id"] not in inactive and d["state"] != "landed" and d["battery"] >= 20.0]
+            if af:
+                old_members = [m for m in (af.get("members") or []) if m not in already_crashed]
+                surviving = [m for m in old_members if m != crashed_id]
+                spares = [d for d in rem_healthy if d["id"] not in old_members]
+                old_verts = af.get("vertices") or {}
+                vac = old_verts.get(crashed_id) or old_verts.get(str(crashed_id))
+                vx = float(vac["x"]) if vac else float(af.get("cx") or 0)
+                vy = float(vac["y"]) if vac else float(af.get("cy") or 0)
+                spares.sort(key=lambda d: (math.hypot(d["x"] - vx, d["y"] - vy) - d["battery"] * 0.5))
+                if crashed_id in old_members and spares:
+                    replacement = spares[0]["id"]
+                    selected = surviving + [replacement]
+                    standby = [d["id"] for d in rem_healthy if d["id"] not in selected]
+                    detail = (
+                        f"İHA-{crashed_id} DÜŞTÜ ({len(rem_healthy)}/5 İHA sağlam). "
+                        f"Boştaki en yakın yedek İHA-{replacement} boşalan köşeyi devralmak üzere seçildi."
+                    )
+                elif crashed_id in old_members:
+                    selected = [d["id"] for d in rem_healthy]
+                    standby = []
+                    detail = (
+                        f"İHA-{crashed_id} DÜŞTÜ ({len(rem_healthy)}/5 İHA sağlam, yedek İHA kalmadı). "
+                        f"Kalan {len(selected)} sağlam İHA formasyonu yeniden dengeleyecek."
+                    )
+                else:
+                    selected = surviving
+                    standby = [d["id"] for d in rem_healthy if d["id"] not in selected]
+                    detail = f"Yedek İHA-{crashed_id} DÜŞTÜ ({len(rem_healthy)}/5 sağlam); aktif formasyon üyeleri korunuyor."
+            elif am:
+                selected = [d["id"] for d in rem_healthy]
+                standby = []
+                mlbl = am.get("label") or am.get("type") or "Görev"
+                detail = (
+                    f"İHA-{crashed_id} {mlbl} sırasında DÜŞTÜ! "
+                    f"Sağlam kalan {len(selected)}/5 İHA ({', '.join(f'İHA-{i}' for i in selected)}) açık kalan koridoru kapatmak üzere seçildi."
+                )
+            else:
+                selected = [d["id"] for d in rem_healthy]
+                standby = []
+                detail = (
+                    f"İHA-{crashed_id} DÜŞTÜ! "
+                    f"Sağlam kalan {len(selected)}/5 İHA ({', '.join(f'İHA-{i}' for i in selected)}) alanı sahipsiz bırakmamak için acil devriyeye ayrıldı."
+                )
+    elif kind == "formation":
         cnt = int(intent.get("count") or 3)
         selected = [d["id"] for d in healthy[:cnt]]
-        standby = [d["id"] for d in drones if d["id"] not in selected]
+        standby = [d["id"] for d in drones if d["id"] not in selected and d["id"] not in already_crashed]
         detail = f"{len(healthy)}/5 İHA uygun. Mesafe + batarya puanıyla seçilen {len(selected)} İHA: {', '.join(f'İHA-{i}' for i in selected)}. Bekleyen: {', '.join(f'İHA-{i}' for i in standby) or 'yok'}."
     elif kind == "mission":
         cnt = int(intent.get("count") or len(healthy) or 5)
         selected = [d["id"] for d in healthy[:cnt]]
-        standby = [d["id"] for d in drones if d["id"] not in selected]
+        standby = [d["id"] for d in drones if d["id"] not in selected and d["id"] not in already_crashed]
         mtype = intent.get("mission") or "SAR"
         detail = f"{mtype} görevi için {len(selected)}/5 sağlıklı İHA koridor/yörünge dağılımına ayrıldı."
     elif kind == "repair_rtl":
         leaving = int(intent.get("target_drone") or 2)
-        members = list((af or {}).get("members") or [1, 2, 3])
-        if leaving not in members:
+        members = [m for m in ((af or {}).get("members") or [1, 2, 3]) if m not in already_crashed]
+        if leaving not in members and leaving not in already_crashed:
             members = [leaving] + [m for m in members if m != leaving][:2]
         spares = [d["id"] for d in healthy if d["id"] not in members and d["id"] != leaving]
         replacement = spares[0] if spares else None
         selected = [m for m in members if m != leaving] + ([replacement] if replacement else [])
-        standby = [d["id"] for d in drones if d["id"] not in selected and d["id"] != leaving]
+        standby = [d["id"] for d in drones if d["id"] not in selected and d["id"] != leaving and d["id"] not in already_crashed]
         detail = (
             f"İHA-{leaving} üsse dönüyor; yerine en uygun boş İHA-{replacement} atandı. Yeni formasyon: {', '.join(f'İHA-{i}' for i in selected)}."
             if replacement
@@ -620,17 +736,22 @@ def _node_inspect_swarm(state: PlanState) -> PlanState:
         )
     elif kind == "unsafe_collision":
         selected = [d["id"] for d in healthy[:3]]
-        standby = [d["id"] for d in drones if d["id"] not in selected]
+        standby = [d["id"] for d in drones if d["id"] not in selected and d["id"] not in already_crashed]
         detail = f"3 İHA ({', '.join(f'İHA-{i}' for i in selected)}) test noktasına aday seçildi."
     elif intent.get("target_drone"):
         tid = int(intent["target_drone"])
-        selected = [tid]
-        standby = [d["id"] for d in drones if d["id"] != tid]
-        detail = f"Hedef İHA-{tid} seçildi; diğer {len(standby)} İHA görevini koruyacak."
+        if tid in already_crashed:
+            selected = []
+            standby = [d["id"] for d in drones if d["id"] not in already_crashed]
+            detail = f"İHA-{tid} arızalı (DÜŞTÜ) olduğu için komut atanamadı."
+        else:
+            selected = [tid]
+            standby = [d["id"] for d in drones if d["id"] != tid and d["id"] not in already_crashed]
+            detail = f"Hedef İHA-{tid} seçildi; diğer {len(standby)} İHA görevini koruyacak."
     else:
-        selected = [d["id"] for d in drones]
+        selected = [d["id"] for d in drones if d["id"] not in already_crashed]
         standby = []
-        detail = "Tüm 5 İHA göreve dahil edildi."
+        detail = f"Sağlam {len(selected)}/5 İHA göreve dahil edildi."
 
     trace = list(state.get("trace", []))
     trace.append({
@@ -638,9 +759,9 @@ def _node_inspect_swarm(state: PlanState) -> PlanState:
         "title": "2. Sürü Durum Analizi",
         "status": "ok",
         "detail": detail,
-        "data": {"selected": selected, "standby": standby},
+        "data": {"selected": selected, "standby": standby, "crashed_id": crashed_id},
     })
-    return {"selected_ids": selected, "standby_ids": standby, "trace": trace}
+    return {"selected_ids": selected, "standby_ids": standby, "crashed_id": crashed_id, "trace": trace}
 
 
 def _node_plan_mission(state: PlanState) -> PlanState:
@@ -740,6 +861,156 @@ def _node_plan_mission(state: PlanState) -> PlanState:
             }
         detail = f"İHA-{leaving} → RTL; formasyondaki boş köşe yedek İHA'ya devredildi ({shape} bozulmadan korunuyor)."
 
+    elif kind == "drone_crash":
+        crashed_id = state.get("crashed_id")
+        am = state.get("active_mission")
+        if not selected:
+            new_formation = None
+            new_mission = None
+            detail = f"İHA-{crashed_id} devre dışı; sürüde uçabilecek sağlam İHA kalmadı."
+        elif af:
+            shape = af.get("shape") or "TRIANGLE"
+            fcx = int(af.get("cx") or 0)
+            fcy = int(af.get("cy") or 0)
+            frad = int(af.get("radius") or 65)
+            old_verts = af.get("vertices") or {}
+            old_members = list(af.get("members") or [])
+            vacated = old_verts.get(crashed_id) or old_verts.get(str(crashed_id))
+            has_spare_takeover = (
+                crashed_id in old_members
+                and vacated is not None
+                and any(uid not in old_members for uid in selected)
+            )
+            if has_spare_takeover:
+                new_verts: dict[int, dict[str, int]] = {}
+                repl_id = None
+                for uid in selected:
+                    prev = old_verts.get(uid) or old_verts.get(str(uid))
+                    if prev:
+                        new_verts[uid] = prev
+                        assignments.append({
+                            "drone": uid, "action": "GOTO",
+                            "x": prev["x"], "y": prev["y"], "alt": prev["alt"],
+                            "pri": 2, "role": f"{shape} (korundu)",
+                        })
+                    else:
+                        repl_id = uid
+                        new_verts[uid] = vacated
+                        assignments.append({
+                            "drone": uid, "action": "GOTO",
+                            "x": vacated["x"], "y": vacated["y"], "alt": vacated["alt"],
+                            "pri": 3, "role": f"{shape} (İHA-{crashed_id} yerini devraldı!)",
+                        })
+                for uid in standby:
+                    assignments.append({"drone": uid, "action": "HOLD", "role": "Yedek"})
+                new_formation = {"shape": shape, "cx": fcx, "cy": fcy, "radius": frad, "members": selected, "vertices": new_verts}
+                new_mission = None
+                detail = (
+                    f"İHA-{crashed_id} düştü ama {shape} bozulmadı: sağlam üyeler köşesini korudu, "
+                    f"yedek İHA-{repl_id} boşalan ({vacated['x']},{vacated['y']}) köşesini acil öncelikle (pri=3) devraldı."
+                )
+            elif crashed_id not in old_members and old_verts:
+                new_verts = {}
+                for uid in selected:
+                    prev = old_verts.get(uid) or old_verts.get(str(uid))
+                    if prev:
+                        new_verts[uid] = prev
+                        assignments.append({
+                            "drone": uid, "action": "GOTO",
+                            "x": prev["x"], "y": prev["y"], "alt": prev["alt"],
+                            "pri": 2, "role": f"{shape} (korundu)",
+                        })
+                for uid in standby:
+                    assignments.append({"drone": uid, "action": "HOLD", "role": "Yedek"})
+                new_formation = {"shape": shape, "cx": fcx, "cy": fcy, "radius": frad, "members": selected, "vertices": new_verts}
+                new_mission = None
+                detail = f"Yedek İHA-{crashed_id} devre dışı kaldı; aktif {shape} formasyonu kesintisiz korunuyor."
+            else:
+                n = len(selected)
+                if n == 1:
+                    uid = selected[0]
+                    assignments.append({
+                        "drone": uid, "action": "GOTO",
+                        "x": fcx, "y": fcy, "alt": base_alt,
+                        "pri": 3, "role": "Tekil Alan Nöbeti",
+                    })
+                    new_formation = None
+                    new_mission = None
+                    detail = f"İHA-{crashed_id} düştü; tek kalan İHA-{uid} merkez ({fcx},{fcy}) nöbetine alındı."
+                else:
+                    eff_shape = "LINE" if n == 2 else ("TRIANGLE" if (n == 3 and shape == "SQUARE") else shape)
+                    verts = _formation_vertices(eff_shape, n, fcx, fcy, frad)
+                    pairs = _assign_nearest(selected, drones_by_id, verts)
+                    for idx, (uid, (vx, vy)) in enumerate(pairs):
+                        alt = base_alt + idx * 4 if base_alt <= 100 else base_alt
+                        assignments.append({
+                            "drone": uid, "action": "GOTO",
+                            "x": vx, "y": vy, "alt": alt,
+                            "pri": 3, "role": f"{eff_shape} #{idx + 1} (Telafi)",
+                        })
+                    new_formation = {
+                        "shape": eff_shape, "cx": fcx, "cy": fcy, "radius": frad,
+                        "members": [uid for uid, _ in pairs],
+                        "vertices": {uid: {"x": vx, "y": vy, "alt": base_alt + idx * 4} for idx, (uid, (vx, vy)) in enumerate(pairs)},
+                    }
+                    new_mission = None
+                    detail = (
+                        f"İHA-{crashed_id} düştü ve yedek kalmadı — kalan {n} sağlam İHA açık bırakmamak için "
+                        f"{eff_shape} geometrisinde yeniden dengelendi (pri=3)."
+                    )
+        elif am:
+            mtype = am.get("type") or "SAR"
+            mcx = int(am.get("cx") or 0)
+            mcy = int(am.get("cy") or 0)
+            mrad = int(am.get("radius") or 95)
+            routes, mmeta = _mission_routes(mtype, len(selected), mcx, mcy, mrad, base_alt)
+            starts = [(r[0][0], r[0][1]) for r in routes]
+            rem_d = list(selected)
+            assigned_routes: list[tuple[int, list[tuple[int, int, int]]]] = []
+            for idx, (sx, sy) in enumerate(starts):
+                best = min(rem_d, key=lambda uid: math.hypot(drones_by_id[uid]["x"] - sx, drones_by_id[uid]["y"] - sy))
+                rem_d.remove(best)
+                assigned_routes.append((best, routes[idx]))
+            for idx, (uid, wps) in enumerate(assigned_routes):
+                wx, wy, walt = wps[0]
+                assignments.append({
+                    "drone": uid, "action": "SCAN",
+                    "x": wx, "y": wy, "alt": walt,
+                    "waypoints": [[x, y, z] for x, y, z in wps],
+                    "loop": bool(mmeta.get("loop", True)),
+                    "pri": 3, "role": f"{mmeta['label']} #{idx + 1} (Telafi)",
+                })
+            new_formation = None
+            new_mission = mmeta
+            detail = (
+                f"İHA-{crashed_id} düştü — {mmeta['label']} alanı kalan {len(assigned_routes)} sağlam İHA'ya "
+                f"yeniden bölündü; açık kalan koridoru komşu İHA'lar devraldı (%100 kapsama)."
+            )
+        else:
+            routes, mmeta = _mission_routes("PATROL", len(selected), 0, 0, 80, base_alt)
+            starts = [(r[0][0], r[0][1]) for r in routes]
+            rem_d = list(selected)
+            assigned_routes = []
+            for idx, (sx, sy) in enumerate(starts):
+                best = min(rem_d, key=lambda uid: math.hypot(drones_by_id[uid]["x"] - sx, drones_by_id[uid]["y"] - sy))
+                rem_d.remove(best)
+                assigned_routes.append((best, routes[idx]))
+            for idx, (uid, wps) in enumerate(assigned_routes):
+                wx, wy, walt = wps[0]
+                assignments.append({
+                    "drone": uid, "action": "SCAN",
+                    "x": wx, "y": wy, "alt": walt,
+                    "waypoints": [[x, y, z] for x, y, z in wps],
+                    "loop": True,
+                    "pri": 3, "role": f"Acil Devriye #{idx + 1}",
+                })
+            new_formation = None
+            new_mission = mmeta
+            detail = (
+                f"İHA-{crashed_id} düştü — kalan {len(assigned_routes)} sağlam İHA sektörü güvenceye almak için "
+                f"otonom Çevre Devriyesi yörüngesine geçti (pri=3)."
+            )
+
     elif kind == "unsafe_collision":
         for uid in selected:
             assignments.append({"drone": uid, "action": "GOTO", "x": cx, "y": cy, "alt": base_alt, "role": "Çarpışma testi"})
@@ -747,12 +1018,15 @@ def _node_plan_mission(state: PlanState) -> PlanState:
         detail = f"{len(selected)} İHA aynı ({cx}, {cy}, {base_alt} m) noktasına planlandı — emniyet kapısı kontrol edecek."
 
     elif kind == "goto":
-        uid = selected[0]
-        cur = drones_by_id.get(uid, {"x": 0, "y": 0})
-        tx = cx if (cx != 0 or cy != 0) else round(cur["x"])
-        ty = cy if (cx != 0 or cy != 0) else round(cur["y"])
-        assignments.append({"drone": uid, "action": "GOTO", "x": tx, "y": ty, "alt": base_alt, "role": "Nokta görevi"})
-        detail = f"İHA-{uid} → ({tx} m, {ty} m, {base_alt} m) rotası planlandı."
+        if not selected:
+            detail = "Hedef İHA arızalı (DÜŞTÜ) olduğu için rota üretilmedi."
+        else:
+            uid = selected[0]
+            cur = drones_by_id.get(uid, {"x": 0, "y": 0})
+            tx = cx if (cx != 0 or cy != 0) else round(cur["x"])
+            ty = cy if (cx != 0 or cy != 0) else round(cur["y"])
+            assignments.append({"drone": uid, "action": "GOTO", "x": tx, "y": ty, "alt": base_alt, "role": "Nokta görevi"})
+            detail = f"İHA-{uid} → ({tx} m, {ty} m, {base_alt} m) rotası planlandı."
 
     elif kind == "rtl":
         for uid in selected:
@@ -783,10 +1057,11 @@ def _node_compile_tsg(state: PlanState) -> PlanState:
     for a in state["assignments"]:
         uid = a["drone"]
         act = a["action"]
+        pri = int(a.get("pri", 1))
         if act == "GOTO":
-            s = f"Y>U{uid} GOTO @x{int(a['x'])},y{int(a['y'])} alt={int(a['alt'])} [pri=1]"
+            s = f"Y>U{uid} GOTO @x{int(a['x'])},y{int(a['y'])} alt={int(a['alt'])} [pri={pri}]"
         elif act == "SCAN":
-            s = f"Y>U{uid} SCAN @x{int(a['x'])},y{int(a['y'])} alt={int(a['alt'])} [pri=1]"
+            s = f"Y>U{uid} SCAN @x{int(a['x'])},y{int(a['y'])} alt={int(a['alt'])} [pri={pri}]"
         elif act == "RTL":
             s = f"Y>U{uid} RTL [pri=2]"
         else:
@@ -809,7 +1084,12 @@ def _node_compile_tsg(state: PlanState) -> PlanState:
 
 def _node_verify_safety(state: PlanState) -> PlanState:
     parsed = [tsg.parse(s) for s in state["raw_sentences"]]
-    cur_pos = {d["id"]: (float(d["x"]), float(d["y"]), float(d["z"])) for d in state["drones"]}
+    crashed_now = state.get("crashed_id")
+    cur_pos = {
+        d["id"]: (float(d["x"]), float(d["y"]), float(d["z"]))
+        for d in state["drones"]
+        if d["state"] not in ("landed", "crashed") and d["id"] != crashed_now
+    }
     safety = tsg.check_plan(parsed, cur_pos, n_drones=len(state["drones"]))
     approved = bool(safety["ok"])
     trace = list(state.get("trace", []))
@@ -820,11 +1100,15 @@ def _node_verify_safety(state: PlanState) -> PlanState:
         "detail": "TÜM KONTROLLER GEÇTİ → SITL/MAVLink'e aktarılıyor." if approved else f"REDDEDİLDİ: {'; '.join(safety['errors'])}",
         "data": safety,
     })
-    summary = (
-        f"Plan onaylandı ve {len(parsed)} TSG v2 komutu sürüye iletildi."
-        if approved
-        else f"Emniyet kapısı planı durdurdu — SITL'e komut gönderilmedi: {safety['errors'][0]}"
-    )
+    if not approved:
+        summary = f"Emniyet kapısı planı durdurdu — SITL'e komut gönderilmedi: {safety['errors'][0]}"
+    elif crashed_now is not None:
+        if parsed:
+            summary = f"İHA-{crashed_now} düştü — otonom telafi planı onaylandı ve {len(parsed)} acil TSG v2 komutu sürüye iletildi."
+        else:
+            summary = f"İHA-{crashed_now} düştü — sürüde aktif sağlam İHA kalmadı (Sıfırla ile yeniden başlatın)."
+    else:
+        summary = f"Plan onaylandı ve {len(parsed)} TSG v2 komutu sürüye iletildi."
     return {"safety": safety, "approved": approved, "summary": summary, "trace": trace}
 
 
@@ -933,6 +1217,8 @@ def _stage_label(sp: dict[str, Any]) -> str:
         return _MISSION_LABELS_TR.get(it.get("mission") or "", it.get("mission") or "Görev")
     if kind == "repair_rtl":
         return "Formasyon Onarımı"
+    if kind == "drone_crash":
+        return f"İHA-{sp.get('crashed_id') or 2} Düştü → Telafi"
     if kind == "rtl":
         return "Üsse Dönüş"
     if kind == "hold":
@@ -945,9 +1231,14 @@ def _stage_label(sp: dict[str, Any]) -> str:
 def _simulate_end_drones(drones: list[dict[str, Any]], sp: dict[str, Any]) -> list[dict[str, Any]]:
     """Bir aşama bittiğinde İHA'ların ulaşacağı konumları bir sonraki aşama planı için öngörür."""
     by_id = {d["id"]: dict(d) for d in drones}
+    cid = sp.get("crashed_id")
+    if cid is not None and int(cid) in by_id:
+        by_id[int(cid)]["state"] = "crashed"
+        by_id[int(cid)]["z"] = 0.4
+        by_id[int(cid)]["battery"] = 0.0
     for a in sp.get("assignments") or []:
         uid = int(a["drone"])
-        if uid not in by_id:
+        if uid not in by_id or by_id[uid]["state"] == "crashed":
             continue
         act = a.get("action")
         if act in ("GOTO", "SCAN") and a.get("x") is not None and a.get("y") is not None:
@@ -961,12 +1252,18 @@ def _simulate_end_drones(drones: list[dict[str, Any]], sp: dict[str, Any]) -> li
     return [by_id[d["id"]] for d in drones]
 
 
-def _run_single_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dict[str, Any] | None) -> dict[str, Any]:
+def _run_single_plan(
+    user_text: str,
+    drones: list[dict[str, Any]],
+    active_formation: dict[str, Any] | None,
+    active_mission: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     t0 = time.perf_counter()
     out = GRAPH.invoke({
         "user_text": user_text,
         "drones": drones,
         "active_formation": active_formation,
+        "active_mission": active_mission,
         "trace": [],
     })
     return {
@@ -976,31 +1273,38 @@ def _run_single_plan(user_text: str, drones: list[dict[str, Any]], active_format
         "llm_source": out["llm_source"],
         "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "intent": out["intent"],
+        "crashed_id": out.get("crashed_id"),
         "selected_ids": out["selected_ids"],
         "standby_ids": out["standby_ids"],
         "assignments": out["assignments"],
         "new_formation": out["new_formation"] if out["approved"] else active_formation,
-        "new_mission": out.get("new_mission") if out["approved"] else None,
+        "new_mission": out.get("new_mission") if out["approved"] else active_mission,
         "sentences": out["analyzed"],
         "safety": out["safety"],
         "trace": out["trace"],
     }
 
 
-def run_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dict[str, Any] | None) -> dict[str, Any]:
+def run_plan(
+    user_text: str,
+    drones: list[dict[str, Any]],
+    active_formation: dict[str, Any] | None,
+    active_mission: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     parts = _split_sequence(user_text)
     if len(parts) <= 1:
-        return _run_single_plan(user_text, drones, active_formation)
+        return _run_single_plan(user_text, drones, active_formation, active_mission)
 
     t0 = time.perf_counter()
     sim_drones = [dict(d) for d in drones]
     sim_form = active_formation
+    sim_mission = active_mission
     stages: list[dict[str, Any]] = []
     all_sentences: list[dict[str, Any]] = []
     sources: list[str] = []
 
     for idx, part in enumerate(parts, start=1):
-        sp = _run_single_plan(part, sim_drones, sim_form)
+        sp = _run_single_plan(part, sim_drones, sim_form, sim_mission)
         sources.append(sp["llm_source"])
         if not sp["approved"]:
             is_unsup = sp["intent"].get("kind") == "unsupported"
@@ -1059,6 +1363,7 @@ def run_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dic
         all_sentences.extend(sp["sentences"])
         sim_drones = _simulate_end_drones(sim_drones, sp)
         sim_form = sp["new_formation"]
+        sim_mission = sp.get("new_mission")
 
     chain_labels = " → ".join(s["label"] for s in stages)
     total_air = sum(s["frame_bytes"] for s in all_sentences)

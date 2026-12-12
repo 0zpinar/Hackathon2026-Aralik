@@ -54,6 +54,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .d3-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); display: inline-block; }
 .d3-tag b { font-weight: 500; }
 .d3-tag span { color: var(--ink-faint); font-size: 10.5px; }
+.d3-tag.crashed {
+  background: rgba(254, 242, 243, 0.94);
+  border-color: rgba(200, 62, 77, 0.65);
+  box-shadow: 0 6px 18px rgba(200, 62, 77, 0.22);
+  color: var(--danger);
+}
+.d3-tag.crashed i { background: var(--danger); }
+.d3-tag.crashed span { color: var(--danger); font-weight: 600; }
 .d3-bub {
   display: none;
   background: var(--ink); color: var(--paper);
@@ -113,6 +121,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .micro:hover { color: var(--ink); background: rgba(30, 32, 31, 0.06); }
 .micro.on { background: var(--ink); color: var(--paper); }
+.micro.danger { color: var(--danger); background: rgba(200, 62, 77, 0.08); }
+.micro.danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+.micro:disabled { opacity: 0.42; cursor: default; }
 .cta-mini {
   text-decoration: none; background: var(--ink); color: var(--paper);
   padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
@@ -145,10 +156,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
   color: var(--lilac-deep);
 }
 .flow-strip.rejected .flow-tag { color: var(--danger); }
+.flow-right { display: flex; align-items: center; gap: 10px; }
+.flow-speed {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px; border-radius: 999px;
+  background: rgba(92, 86, 106, 0.09);
+  border: 1px solid rgba(92, 86, 106, 0.14);
+}
+.fspeed {
+  border: 0; background: transparent; color: var(--ink-faint);
+  padding: 2px 7px; border-radius: 999px;
+  font: 500 10.5px var(--mono); letter-spacing: 0.02em;
+  transition: background .25s var(--ease), color .25s var(--ease);
+}
+.fspeed:hover { color: var(--ink); }
+.fspeed.on { background: var(--ink); color: var(--paper); }
 .flow-dots { display: flex; gap: 6px; align-items: center; }
 .fdot {
   border: 0; padding: 0; width: 18px; height: 4px; border-radius: 999px;
-  background: rgba(92, 86, 106, 0.22); transition: all .35s var(--ease);
+  background: rgba(92, 86, 106, 0.22); transition: all .55s var(--ease);
 }
 .fdot.done { background: var(--lilac); }
 .fdot.cur { width: 32px; background: var(--ink); }
@@ -156,7 +182,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .flow-body {
   display: flex; flex-direction: column; gap: 5px;
-  animation: stepFade .45s var(--ease);
+  animation: stepFade .68s var(--ease);
+}
+.flow-strip.slow .flow-body {
+  animation-duration: .95s;
 }
 @keyframes stepFade {
   from { opacity: 0; transform: translateY(6px); filter: blur(2px); }

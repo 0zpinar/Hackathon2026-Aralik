@@ -3,11 +3,11 @@ import { World3D, type CamPreset } from "./World3D";
 import type { Snapshot } from "./types";
 
 const QUICK_COMMANDS = [
+  { label: "Senaryo: Dron Düşerse (Üçgen → Arıza → Telafi)", text: "Önce üçgen oluşturun, sonra İHA-2 düşsün" },
+  { label: "Aktif İHA düşsün", text: "İHA-2 düştü, diğerleri görevi devralsın" },
   { label: "Zincir: Üçgen → Keşif → Kare", text: "Önce üçgen oluşturun, sonra keşif yapın, sonra kare oluşturun" },
   { label: "Arama kurtarma modu", text: "Arama kurtarma moduna geçin" },
   { label: "Çevre devriyesi", text: "Çevre devriyesine geçin" },
-  { label: "Üçgen oluşturun", text: "Üçgen oluşturun" },
-  { label: "İHA-2 dönsün, üçgen korunsun", text: "İHA-2 üsse dönsün ama üçgen bozulmasın" },
   { label: "Emniyet testi: 500 m", text: "İHA-1 500 metreye çıksın" },
 ];
 
@@ -58,6 +58,7 @@ export default function App() {
   const [cam, setCam] = useState<CamPreset>("iso");
   const [stepIdx, setStepIdx] = useState(0);
   const [planKey, setPlanKey] = useState(0);
+  const [flowSpeed, setFlowSpeed] = useState<0.5 | 1>(0.5);
 
   // WebSocket
   useEffect(() => {
@@ -81,6 +82,8 @@ export default function App() {
   const fl = snap?.fleet ?? null;
   const plan = snap?.last_plan ?? null;
   const isSitl = fl?.mode === "sitl";
+  const aliveCount = fl ? fl.drones.filter((d) => d.state !== "crashed").length : 5;
+  const activePlanId = plan?.plan_id ?? planKey;
 
   // Geçişli işleyiş adımları: emir yokken genel akışı döner, emir gelince gerçek LangGraph adımlarını sırayla oynatır
   const flowItems = useMemo(() => {
@@ -105,24 +108,23 @@ export default function App() {
     });
   }, [plan]);
 
-  // Yeni plan geldiğinde adım 0'dan başlatıp sırayla geçir; boştayken yavaşça dön
+  // Yeni plan (veya çok aşamalı zincirdeki yeni aşama) geldiğinde adım 0'dan başlat
+  useEffect(() => {
+    setStepIdx(0);
+  }, [activePlanId, !!plan]);
+
+  // Seçili hıza göre (0.5x = yavaş sunum, 1x = normal) adım adım geçir; hız değişince mevcut adımdan devam eder
   useEffect(() => {
     if (!plan) {
-      const id = setInterval(() => setStepIdx((i) => (i + 1) % IDLE_STEPS.length), 3600);
-      return () => clearInterval(id);
+      const delay = Math.round(4800 / flowSpeed);
+      const id = setTimeout(() => setStepIdx((i) => (i + 1) % IDLE_STEPS.length), delay);
+      return () => clearTimeout(id);
     }
-    setStepIdx(0);
-    let cur = 0;
-    const id = setInterval(() => {
-      cur += 1;
-      if (cur >= plan.trace.length) {
-        clearInterval(id);
-      } else {
-        setStepIdx(cur);
-      }
-    }, 1150);
-    return () => clearInterval(id);
-  }, [planKey, !!plan]);
+    if (stepIdx >= flowItems.length - 1) return;
+    const delay = Math.round(1900 / flowSpeed);
+    const id = setTimeout(() => setStepIdx((i) => Math.min(i + 1, flowItems.length - 1)), delay);
+    return () => clearTimeout(id);
+  }, [activePlanId, !!plan, stepIdx, flowSpeed, flowItems.length]);
 
   const send = async (textOverride?: string) => {
     const q = (textOverride ?? input).trim();
@@ -131,6 +133,17 @@ export default function App() {
     if (!textOverride) setInput("");
     try {
       const r = await post("/api/chat", { text: q });
+      if (r.ok) setPlanKey((k) => k + 1);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const triggerCrash = async () => {
+    if (sending || snap?.busy || aliveCount <= 0) return;
+    setSending(true);
+    try {
+      const r = await post("/api/crash", {});
       if (r.ok) setPlanKey((k) => k + 1);
     } finally {
       setSending(false);
@@ -183,6 +196,14 @@ export default function App() {
             </button>
           ))}
           <span className="sep" />
+          <button
+            className="micro danger"
+            onClick={triggerCrash}
+            disabled={sending || !!snap?.busy || aliveCount <= 0}
+            title="Aktif görevdeki bir İHA'yı düşür ve diğer İHA'ların otonom telafisini izle"
+          >
+            ⚡ İHA Düşür
+          </button>
           <button className="micro" onClick={() => { setPlanKey(0); post("/api/reset"); }}>Sıfırla</button>
           <a className="micro" href="/sitl" target="_blank" rel="noreferrer" title="ArduPilot SITL canlı telemetri ve GPS radarını ayrı sekmede aç">Telemetri</a>
           <a className="cta-mini" href="/sunum">Sunum →</a>
@@ -192,26 +213,47 @@ export default function App() {
       {/* ALT MERKEZ: 2. GEÇİŞLİ İŞLEYİŞ ŞERİDİ + 3. YAZI YAZMA (SOHBET) KUTUSU */}
       <div className="bottom-stack">
         {/* 2. Chat üstünde ufak, geçişli işleyiş yazıları */}
-        <div className={"flow-strip glass-pane film-edge" + (activeStep.status === "rejected" ? " rejected" : "")}>
+        <div
+          className={
+            "flow-strip glass-pane film-edge" +
+            (activeStep.status === "rejected" ? " rejected" : "") +
+            (flowSpeed === 0.5 ? " slow" : "")
+          }
+        >
           <div className="flow-meta">
             <span className="flow-tag">{sending || snap?.busy ? "PLANLANIYOR…" : activeStep.tag}</span>
-            <div className="flow-dots" aria-label="Adımlar">
-              {flowItems.map((it, i) => (
-                <button
-                  key={i}
-                  className={
-                    "fdot" +
-                    (i === stepIdx ? " cur" : i < stepIdx ? " done" : "") +
-                    (it.status === "rejected" ? " bad" : "")
-                  }
-                  onClick={() => setStepIdx(i)}
-                  title={it.tag}
-                />
-              ))}
+            <div className="flow-right">
+              <div className="flow-speed" role="group" aria-label="Metin geçiş hızı">
+                {([0.5, 1] as const).map((sp) => (
+                  <button
+                    key={sp}
+                    type="button"
+                    className={"fspeed" + (flowSpeed === sp ? " on" : "")}
+                    onClick={() => setFlowSpeed(sp)}
+                    title={sp === 0.5 ? "Yavaş geçiş (0.5× — sunum modu)" : "Normal geçiş (1×)"}
+                  >
+                    {sp}×
+                  </button>
+                ))}
+              </div>
+              <div className="flow-dots" aria-label="Adımlar">
+                {flowItems.map((it, i) => (
+                  <button
+                    key={i}
+                    className={
+                      "fdot" +
+                      (i === stepIdx ? " cur" : i < stepIdx ? " done" : "") +
+                      (it.status === "rejected" ? " bad" : "")
+                    }
+                    onClick={() => setStepIdx(i)}
+                    title={it.tag}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="flow-body" key={`${planKey}-${stepIdx}-${sending ? 1 : 0}`}>
+          <div className="flow-body" key={`${activePlanId}-${stepIdx}-${sending ? 1 : 0}`}>
             <p className="flow-line">
               <b>{activeStep.title}</b> — <span>{activeStep.detail}</span>
             </p>

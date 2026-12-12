@@ -90,7 +90,7 @@ function buildDroneMesh(colorHex: string) {
     root.add(rotor);
     rotors.push(rotor);
   }
-  return { root, rotors };
+  return { root, rotors, beacon };
 }
 
 export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPreset: CamPreset }) {
@@ -211,6 +211,8 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
     type DroneVisual = {
       mesh: THREE.Group;
       rotors: THREE.Mesh[];
+      beacon: THREE.Mesh;
+      baseColor: THREE.Color;
       stem: THREE.Line;
       shadow: THREE.Mesh;
       scanCone: THREE.Mesh;
@@ -225,7 +227,7 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
     for (let i = 0; i < 5; i++) {
       const colHex = LOUMI_DRONE_COLORS[i % LOUMI_DRONE_COLORS.length];
       const col = new THREE.Color(colHex);
-      const { root, rotors } = buildDroneMesh(colHex);
+      const { root, rotors, beacon } = buildDroneMesh(colHex);
       scene.add(root);
 
       const stem = new THREE.Line(
@@ -287,7 +289,7 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
       label.innerHTML = `<div class="d3-bub"></div><div class="d3-tag"><i></i><b>U${i + 1}</b><span></span></div>`;
       overlay.appendChild(label);
 
-      visuals.push({ mesh: root, rotors, stem, shadow, scanCone, scanRing, targetRing, trail, label });
+      visuals.push({ mesh: root, rotors, beacon, baseColor: col, stem, shadow, scanCone, scanRing, targetRing, trail, label });
     }
 
     // Aktif formasyon 3B çizgileri (havada canlı lila + yerde yumuşak iz)
@@ -368,13 +370,32 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
         fl.drones.forEach((d, idx) => {
           const v = visuals[idx];
           if (!v) return;
+          const isCrashed = d.state === "crashed";
           const p = to3D(d.x, d.y, d.z);
           v.mesh.position.lerp(p, 0.28);
 
-          v.mesh.rotation.z = THREE.MathUtils.clamp(-d.vx * 0.015, -0.24, 0.24);
-          v.mesh.rotation.x = THREE.MathUtils.clamp(-d.vy * 0.015, -0.24, 0.24);
+          const beaconMat = v.beacon.material as THREE.MeshStandardMaterial;
+          const shadowMat = v.shadow.material as THREE.MeshBasicMaterial;
+          if (isCrashed) {
+            v.mesh.rotation.z = 0.36;
+            v.mesh.rotation.x = 0.22;
+            beaconMat.color.setHex(0xc83e4d);
+            beaconMat.emissive.setHex(0xc83e4d);
+            shadowMat.color.setHex(0xc83e4d);
+            shadowMat.opacity = 0.78;
+            const pulseC = 1.35 + 0.45 * Math.sin(performance.now() * 0.008 + idx);
+            v.shadow.scale.set(pulseC, pulseC, 1);
+          } else {
+            v.mesh.rotation.z = THREE.MathUtils.clamp(-d.vx * 0.015, -0.24, 0.24);
+            v.mesh.rotation.x = THREE.MathUtils.clamp(-d.vy * 0.015, -0.24, 0.24);
+            beaconMat.color.copy(v.baseColor);
+            beaconMat.emissive.copy(v.baseColor);
+            shadowMat.color.copy(v.baseColor);
+            shadowMat.opacity = 0.42;
+            v.shadow.scale.set(1, 1, 1);
+          }
 
-          const spin = d.state === "landed" ? 0.02 : 0.45;
+          const spin = isCrashed ? 0 : d.state === "landed" ? 0.02 : 0.45;
           for (const r of v.rotors) r.rotation.z += spin;
 
           const posAttr = v.stem.geometry.attributes.position as THREE.BufferAttribute;
@@ -383,14 +404,14 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
           posAttr.needsUpdate = true;
           v.shadow.position.set(v.mesh.position.x, 0.22, v.mesh.position.z);
 
-          if (d.target && d.state === "moving") {
+          if (!isCrashed && d.target && d.state === "moving") {
             v.targetRing.position.copy(to3D(d.target[0], d.target[1], d.target[2]));
             v.targetRing.visible = true;
           } else {
             v.targetRing.visible = false;
           }
 
-          if (d.scanning && d.state !== "landed") {
+          if (d.scanning && d.state !== "landed" && !isCrashed) {
             const alt = Math.max(4, v.mesh.position.y);
             v.scanCone.position.set(v.mesh.position.x, v.mesh.position.y, v.mesh.position.z);
             v.scanCone.scale.set(1, alt, 1);
@@ -417,8 +438,10 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
             const sx = (tmp.x * 0.5 + 0.5) * w;
             const sy = (-tmp.y * 0.5 + 0.5) * h;
             v.label.style.transform = `translate(${sx}px, ${sy}px) translate(-50%, -100%)`;
+            const tag = v.label.querySelector(".d3-tag") as HTMLDivElement;
+            tag.classList.toggle("crashed", isCrashed);
             const span = v.label.querySelector(".d3-tag span") as HTMLSpanElement;
-            span.textContent = `${Math.round(d.z)}m`;
+            span.textContent = isCrashed ? "DÜŞTÜ ✕" : `${Math.round(d.z)}m`;
             const bub = v.label.querySelector(".d3-bub") as HTMLDivElement;
             if (d.bubble) {
               bub.innerHTML = `<code>${d.bubble.code}</code>`;

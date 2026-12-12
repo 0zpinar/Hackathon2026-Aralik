@@ -169,3 +169,87 @@ def test_chained_command_sequence_runs_and_rejects_bad_step():
     p_unsafe = planner.run_plan("Önce üçgen oluşturun sonra İHA-1 500 metreye çıksın", fm.snapshot()["drones"], fm.active_formation)
     assert p_unsafe["approved"] is False
     assert p_unsafe["sentences"] == []
+
+
+def test_drone_crash_in_triangle_triggers_spare_takeover():
+    fm = fleet.FleetManager(mode="internal")
+    p1 = planner.run_plan("Üçgen oluşturun", fm.snapshot()["drones"], None)
+    assert p1["approved"] is True
+    fm.apply_plan(p1)
+    # Üçgen köşelerine ulaşsınlar (canlı demo gerçeği)
+    for _ in range(250):
+        fm.step(0.1)
+
+    fallen = p1["selected_ids"][1]
+    st = fm.snapshot()
+    p2 = planner.run_plan(f"İHA-{fallen} düştü", st["drones"], st["active_formation"], st["active_mission"])
+    assert p2["approved"] is True
+    assert p2["crashed_id"] == fallen
+    assert fallen not in p2["new_formation"]["members"]
+    assert len(p2["new_formation"]["members"]) == 3
+    assert any("[pri=3]" in s["text"] for s in p2["sentences"])
+
+    fm.apply_plan(p2)
+    for _ in range(60):
+        fm.step(0.1)
+    after = fm.snapshot()
+    fallen_drone = after["drones"][fallen - 1]
+    assert fallen_drone["state"] == "crashed"
+    assert fallen_drone["z"] <= 0.5
+    assert fallen_drone["mode"] == "FAILSAFE"
+
+
+def test_drone_crash_in_sar_redistributes_corridors_and_keeps_targets():
+    fm = fleet.FleetManager(mode="internal")
+    p1 = planner.run_plan("Arama kurtarma moduna geçin", fm.snapshot()["drones"], None)
+    assert p1["approved"] is True
+    fm.apply_plan(p1)
+    for _ in range(260):
+        fm.step(0.1)
+    before = fm.snapshot()
+    found_before = before["active_mission"]["found_count"]
+    assert found_before >= 1
+
+    p2 = planner.run_plan("İHA-2 düştü, diğerleri görevi devralsın", before["drones"], before["active_formation"], before["active_mission"])
+    assert p2["approved"] is True
+    assert p2["crashed_id"] == 2
+    assert len(p2["selected_ids"]) == 4
+    assert 2 not in p2["selected_ids"]
+    assert p2["new_mission"]["type"] == "SAR"
+
+    fm.apply_plan(p2)
+    mid = fm.snapshot()
+    # Önceden bulunan kazazedeler sıfırlanmamalı
+    assert mid["active_mission"]["found_count"] >= found_before
+    assert mid["drones"][1]["state"] == "crashed"
+
+    # Sonraki komutta düşmüş İHA tekrar havalanmamalı
+    p3 = planner.run_plan("Çevre devriyesine geçin", mid["drones"], mid["active_formation"], mid["active_mission"])
+    assert p3["approved"] is True
+    assert 2 not in p3["selected_ids"]
+    assert 2 not in p3["standby_ids"]
+    fm.apply_plan(p3)
+    for _ in range(40):
+        fm.step(0.1)
+    assert fm.snapshot()["drones"][1]["state"] == "crashed"
+
+
+def test_chained_triangle_then_crash_sequence():
+    fm = fleet.FleetManager(mode="internal")
+    p = planner.run_plan("Önce üçgen oluşturun, sonra İHA-2 düşsün", fm.snapshot()["drones"], None)
+    assert p["approved"] is True
+    assert p["intent"]["kind"] == "sequence"
+    assert len(p["sequence"]) == 2
+    fm.apply_plan(p)
+    assert fm.active_formation["shape"] == "TRIANGLE"
+
+    # 1. aşama yerleşip 3.5s bekledikten sonra 2. aşama (İHA-2 düşüşü + yedek devralma) otomatik başlamalı
+    for _ in range(260):
+        fm.step(0.1)
+    after = fm.snapshot()
+    assert after["active_sequence"]["current"] == 2
+    assert after["drones"][1]["state"] == "crashed"
+    assert after["active_formation"] is not None
+    assert after["active_formation"]["shape"] == "TRIANGLE"
+    assert 2 not in after["active_formation"]["members"]
+    assert len(after["active_formation"]["members"]) == 3

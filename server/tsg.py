@@ -257,6 +257,8 @@ def check_plan(sentences: list[Sentence], current_pos: dict[int, tuple[float, fl
             uid = int(s.dst[1:])
             cur_z = planned.get(uid, (0.0, 0.0, 35.0))[2]
             planned[uid] = (float(s.x), float(s.y), float(s.alt if s.alt is not None else cur_z))
+        elif s.verb == "RTL" and s.dst.startswith("U"):
+            planned.pop(int(s.dst[1:]), None)
 
     sep_ok = True
     min_xy = float("inf")
