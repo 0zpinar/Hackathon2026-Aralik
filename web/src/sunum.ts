@@ -112,17 +112,118 @@ function drawSnow(time: number) {
 sizeSnow();
 requestAnimationFrame(drawSnow);
 
-// ------------------------------------------------------------------ 3. Bölüm navigasyonu + kaydırma
+// ------------------------------------------------------------------ 3. Scrollytelling sahne motoru
+const stages = $$<HTMLElement>(".stage");
+
+function stepScrollY(stage: HTMLElement, step: number, n: number): number {
+  const scrollable = Math.max(1, stage.offsetHeight - innerHeight);
+  const frac = n <= 1 ? 0 : (step + 0.35) / n;
+  return stage.offsetTop + Math.min(scrollable, Math.round(scrollable * frac));
+}
+
+function jumpToStep(stage: HTMLElement, step: number) {
+  const n = Number(stage.dataset.steps || 1);
+  scrollTo({ top: stepScrollY(stage, clamp(step, 0, n - 1), n), behavior: reduce ? "auto" : "smooth" });
+}
+
+// Her sahne için alt adım noktalarını ve tıklama etkileşimlerini kur
+stages.forEach((stage) => {
+  const n = Number(stage.dataset.steps || 1);
+  const dotsWrap = $(".step-dots", stage);
+  if (dotsWrap) {
+    dotsWrap.innerHTML = Array.from({ length: n }, (_, i) => `<button type="button" data-dot="${i}" aria-label="Adım ${i + 1}"></button>`).join("");
+    $$<HTMLButtonElement>("button", dotsWrap).forEach((b, i) => b.addEventListener("click", () => jumpToStep(stage, i)));
+  }
+  $$<HTMLElement>(".rail-item[data-step]", stage).forEach((el) =>
+    el.addEventListener("click", () => jumpToStep(stage, Number(el.dataset.step))),
+  );
+  $$<SVGElement>(".lg-node[data-lg]", stage).forEach((el) =>
+    el.addEventListener("click", () => jumpToStep(stage, Number(el.dataset.lg))),
+  );
+  $$<SVGElement>(".callout[data-uav]", stage).forEach((el) =>
+    el.addEventListener("click", () => jumpToStep(stage, Number(el.dataset.uav))),
+  );
+  $$<HTMLElement>(".loop-bar span[data-loop]", stage).forEach((el) =>
+    el.addEventListener("click", () => jumpToStep(stage, Number(el.dataset.loop))),
+  );
+});
+
+function applyStageStep(stage: HTMLElement, step: number) {
+  if (stage.dataset.activeStep === String(step)) return;
+  stage.dataset.activeStep = String(step);
+
+  // 1. Tekil katmanlar (SVG sahneleri + veri panelleri)
+  $$<Element>("[data-show]", stage).forEach((el) =>
+    el.classList.toggle("on", Number((el as HTMLElement).dataset.show) === step),
+  );
+  // 2. Sağ ray + altyazı + LangGraph readout
+  $$<HTMLElement>("[data-step]", stage).forEach((el) =>
+    el.classList.toggle("on", Number(el.dataset.step) === step),
+  );
+  // 3. Kümülatif konuşma akışı düğümleri ve kabloları (02, 03)
+  $$<Element>("[data-lit]", stage).forEach((el) =>
+    el.classList.toggle("on", Number((el as HTMLElement).dataset.lit) <= step),
+  );
+  $$<Element>("[data-wire]", stage).forEach((el) =>
+    el.classList.toggle("on", Number((el as HTMLElement).dataset.wire) <= step),
+  );
+  // 4. LangGraph düğüm grafiği (05)
+  $$<Element>(".lg-node[data-lg]", stage).forEach((el) => {
+    const id = Number((el as HTMLElement).dataset.lg);
+    const isReject = step === 5;
+    el.classList.toggle("on", id === step);
+    el.classList.toggle("done", isReject ? id === 0 : id < step);
+  });
+  $$<Element>(".lg-edge[data-edge]", stage).forEach((el) => {
+    const id = Number((el as HTMLElement).dataset.edge);
+    const isReject = step === 5;
+    el.classList.toggle("on", isReject ? id === 5 : id <= step && id < 5);
+  });
+  // 5. İHA donanım anatomisi + sürü dalgası (06)
+  $$<Element>(".uav-part[data-uav]", stage).forEach((el) => {
+    const id = Number((el as HTMLElement).dataset.uav);
+    el.classList.toggle("on", step === 5 ? true : id === step);
+  });
+  $$<Element>(".callout[data-uav]", stage).forEach((el) => {
+    const id = Number((el as HTMLElement).dataset.uav);
+    el.classList.toggle("on", step === 5 ? false : id === step);
+  });
+  $$<Element>(".swarm-wave[data-uav]", stage).forEach((el) => {
+    el.classList.toggle("on", step === 5);
+  });
+  $$<HTMLElement>(".loop-bar span[data-loop]", stage).forEach((el) => {
+    el.classList.toggle("on", Number(el.dataset.loop) === step);
+  });
+  // 6. Alt noktalar
+  $$<HTMLButtonElement>(".step-dots button", stage).forEach((b, i) => {
+    b.classList.toggle("on", i === step);
+    b.classList.toggle("done", i < step);
+  });
+}
+
+// ------------------------------------------------------------------ 4. Bölüm navigasyonu + kaydırma + klavye sunucu kontrolü
 const chapSecs = $$<HTMLElement>("[data-chap]");
 const chapNames = [...new Set(chapSecs.map((s) => s.dataset.chap!))];
 const chapNav = $("#chap");
 chapNav.innerHTML = chapNames.map((c, i) => `<a href="#" data-i="${i}"><b>${c.slice(0, 2)}</b><span>${c.slice(3)}</span></a>`).join("");
 const chapLinks = $$<HTMLAnchorElement>("a", chapNav);
+
 function goChapter(i: number) {
-  const s = chapSecs.find((x) => x.dataset.chap === chapNames[i]);
+  const s = chapSecs.find((x) => x.dataset.chap === chapNames[i] && x.id !== "hero") || chapSecs.find((x) => x.dataset.chap === chapNames[i]);
   if (s) scrollTo({ top: s.offsetTop, behavior: reduce ? "auto" : "smooth" });
 }
 chapLinks.forEach((a, i) => a.addEventListener("click", (e) => { e.preventDefault(); goChapter(i); }));
+
+// Sunucu ok tuşları için tüm durak noktaları (Hero → her sahnenin her adımı → Kapanış)
+function allStops(): number[] {
+  const stops = [0];
+  for (const st of stages) {
+    const n = Number(st.dataset.steps || 1);
+    for (let i = 0; i < n; i++) stops.push(stepScrollY(st, i, n));
+  }
+  stops.push($("#thanks").offsetTop);
+  return stops;
+}
 
 const l1 = $(".hero .l1"), l2 = $(".hero .l2"), heroFoot = $(".hero-foot");
 function onScroll() {
@@ -132,12 +233,24 @@ function onScroll() {
   l1.style.opacity = l2.style.opacity = String(1 - hp * 0.9);
   heroFoot.style.opacity = String(1 - hp * 2);
 
+  for (const st of stages) {
+    const r = st.getBoundingClientRect();
+    const n = Number(st.dataset.steps || 1);
+    const scrollable = Math.max(1, r.height - innerHeight);
+    const p = clamp(-r.top / scrollable, 0, 0.9999);
+    const step = Math.floor(p * n);
+    applyStageStep(st, step);
+  }
+
   let cur = 0;
-  for (const s of chapSecs) if (s.getBoundingClientRect().top <= innerHeight * 0.5) cur = chapNames.indexOf(s.dataset.chap!);
+  for (const s of chapSecs) {
+    if (s.getBoundingClientRect().top <= innerHeight * 0.4) cur = chapNames.indexOf(s.dataset.chap!);
+  }
   chapLinks.forEach((a, i) => a.classList.toggle("on", i === cur));
   document.body.classList.toggle("on-dark", $("#thanks").getBoundingClientRect().top < innerHeight * 0.35);
   $("#prog").style.width = `${clamp(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)) * 100}%`;
 }
+
 addEventListener("scroll", () => requestAnimationFrame(onScroll), { passive: true });
 addEventListener("resize", () => { sizeInk(); sizeSnow(); onScroll(); });
 onScroll();
@@ -147,4 +260,15 @@ $$(".reveal").forEach((r) => io.observe(r));
 
 addEventListener("keydown", (e) => {
   if (/^[1-9]$/.test(e.key)) return goChapter(Number(e.key) - 1);
+  if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "PageDown") {
+    e.preventDefault();
+    const stops = allStops();
+    const next = stops.find((y) => y > scrollY + 30);
+    if (next !== undefined) scrollTo({ top: next, behavior: reduce ? "auto" : "smooth" });
+  } else if (e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key === "PageUp") {
+    e.preventDefault();
+    const stops = allStops();
+    const prev = [...stops].reverse().find((y) => y < scrollY - 30);
+    if (prev !== undefined) scrollTo({ top: prev, behavior: reduce ? "auto" : "smooth" });
+  }
 });
