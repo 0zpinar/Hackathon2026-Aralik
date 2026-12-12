@@ -144,17 +144,17 @@ body.on-dark .progress i { background: var(--lilac); }
 
 .super-wrap { position: relative; z-index: 4; display: flex; justify-content: center; pointer-events: auto; }
 .super-badge {
-  display: inline-flex; align-items: baseline; gap: 10px; padding: 11px 24px; border-radius: 999px;
-  background: rgba(24, 23, 30, 0.88); border: 1px solid rgba(185, 167, 240, 0.36);
-  color: rgba(246, 244, 251, 0.78); font: 400 12.5px var(--mono); letter-spacing: .16em;
-  box-shadow: 0 0 32px rgba(139, 107, 224, 0.32), 0 12px 32px rgba(24, 23, 30, 0.22);
+  display: inline-flex; align-items: baseline; gap: 14px; padding: 16px 36px; border-radius: 999px;
+  background: rgba(24, 23, 30, 0.9); border: 1px solid rgba(185, 167, 240, 0.42);
+  color: rgba(246, 244, 251, 0.82); font: 400 clamp(15px, 1.35vw, 20px) var(--mono); letter-spacing: .16em;
+  box-shadow: 0 0 38px rgba(139, 107, 224, 0.36), 0 14px 36px rgba(24, 23, 30, 0.24);
   backdrop-filter: blur(16px); animation: glowPulse 3.4s ease-in-out infinite;
 }
 .super-badge b {
-  font-family: var(--sans); font-weight: 700; font-size: 15.5px; letter-spacing: .2em; text-transform: uppercase;
+  font-family: var(--sans); font-weight: 700; font-size: clamp(22px, 2.3vw, 34px); letter-spacing: .2em; text-transform: uppercase;
   background: linear-gradient(110deg, #ffffff 0%, #e5dcff 28%, #b9a7f0 50%, #ffffff 74%, #d5c6ff 100%);
   background-size: 240% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
-  filter: drop-shadow(0 0 12px rgba(185, 167, 240, 0.6)); animation: sheen 3.6s linear infinite;
+  filter: drop-shadow(0 0 14px rgba(185, 167, 240, 0.65)); animation: sheen 3.6s linear infinite;
 }
 .super-badge.on-dark { background: rgba(255, 255, 255, 0.07); border-color: rgba(185, 167, 240, 0.34); }
 @keyframes sheen { 0% { background-position: 0% 50%; } 100% { background-position: 240% 50%; } }
