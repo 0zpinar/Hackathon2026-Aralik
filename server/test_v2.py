@@ -129,3 +129,43 @@ def test_unsupported_commands_are_rejected_without_hallucinating():
         assert emitted == []
         assert fm.active_formation["shape"] == "TRIANGLE"
         assert len(fm.messages) == before_msgs
+
+
+def test_chained_command_sequence_runs_and_rejects_bad_step():
+    fm = fleet.FleetManager(mode="internal")
+    # 1. Geçerli 3 aşamalı zincir: Üçgen → Keşif → Kare
+    p = planner.run_plan(
+        "Önce üçgen oluşturun sonra keşif yapın sonra kare oluşturun",
+        fm.snapshot()["drones"],
+        None,
+    )
+    assert p["approved"] is True
+    assert p["intent"]["kind"] == "sequence"
+    assert len(p["sequence"]) == 3
+    assert [s["label"] for s in p["sequence"]] == ["Üçgen", "Keşif Yayılımı", "Kare"]
+
+    fm.apply_plan(p)
+    assert fm.active_formation["shape"] == "TRIANGLE"
+    # Adım 1 (Üçgen) + 3.5s bekleme → Adım 2 (Keşif Yayılımı) otomatik başlamalı
+    for _ in range(180):
+        fm.step(0.1)
+    assert fm.active_mission is not None
+    assert fm.active_mission["type"] == "DISPERSE"
+    assert fm.snapshot()["active_sequence"]["current"] == 2
+
+    # Adım 2 (Keşif 12s) → Adım 3 (Kare) otomatik başlamalı
+    for _ in range(130):
+        fm.step(0.1)
+    assert fm.active_formation is not None
+    assert fm.active_formation["shape"] == "SQUARE"
+    assert fm.snapshot()["active_sequence"]["current"] == 3
+
+    # 2. Zincirin bir adımında desteklenmeyen komut ("yıldız çiz") varsa tüm zincir reddedilmeli
+    p_bad = planner.run_plan("Önce üçgen oluşturun sonra yıldız çiz", fm.snapshot()["drones"], fm.active_formation)
+    assert p_bad["approved"] is False
+    assert p_bad["sentences"] == []
+
+    # 3. Zincirin bir adımında emniyet ihlali (500 m) varsa tüm zincir reddedilmeli
+    p_unsafe = planner.run_plan("Önce üçgen oluşturun sonra İHA-1 500 metreye çıksın", fm.snapshot()["drones"], fm.active_formation)
+    assert p_unsafe["approved"] is False
+    assert p_unsafe["sentences"] == []

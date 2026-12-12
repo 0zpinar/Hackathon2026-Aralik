@@ -3,9 +3,9 @@ import { World3D, type CamPreset } from "./World3D";
 import type { Snapshot } from "./types";
 
 const QUICK_COMMANDS = [
+  { label: "Zincir: Üçgen → Keşif → Kare", text: "Önce üçgen oluşturun, sonra keşif yapın, sonra kare oluşturun" },
   { label: "Arama kurtarma modu", text: "Arama kurtarma moduna geçin" },
   { label: "Çevre devriyesi", text: "Çevre devriyesine geçin" },
-  { label: "Keşif yayılımı", text: "Keşif için sektörlere dağılın" },
   { label: "Üçgen oluşturun", text: "Üçgen oluşturun" },
   { label: "İHA-2 dönsün, üçgen korunsun", text: "İHA-2 üsse dönsün ama üçgen bozulmasın" },
   { label: "Emniyet testi: 500 m", text: "İHA-1 500 metreye çıksın" },
@@ -139,6 +139,13 @@ export default function App() {
 
   const activeStep = flowItems[Math.min(stepIdx, flowItems.length - 1)];
   const activeMission = fl?.active_mission ?? null;
+  const activeSeq = fl?.active_sequence ?? null;
+  const seqLiveBadge = activeSeq
+    ? `ZİNCİR ${activeSeq.current}/${activeSeq.total} · ` +
+      activeSeq.stages
+        .map((s) => (s.done ? `${s.label} ✓` : s.active ? `${s.label} ●` : s.label))
+        .join(" → ")
+    : null;
   const missionLiveBadge = activeMission
     ? activeMission.type === "SAR"
       ? `ARAMA-KURTARMA · ${activeMission.found_count}/${activeMission.total_targets} kazazede tespit (${activeMission.confirmed_count} doğrulandı) · %${activeMission.coverage_pct ?? 0} tarandı`
@@ -210,7 +217,10 @@ export default function App() {
             </p>
             <div className="flow-badges">
               {activeStep.code && <code className="flow-code">{activeStep.code}</code>}
-              {missionLiveBadge && stepIdx >= flowItems.length - 1 && (
+              {seqLiveBadge && stepIdx >= flowItems.length - 1 && (
+                <span className="mission-live"><i></i>{seqLiveBadge}</span>
+              )}
+              {missionLiveBadge && !seqLiveBadge && stepIdx >= flowItems.length - 1 && (
                 <span className="mission-live"><i></i>{missionLiveBadge}</span>
               )}
             </div>

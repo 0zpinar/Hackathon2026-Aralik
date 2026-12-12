@@ -96,12 +96,21 @@ export type SarTarget = {
   found_at: number | null;
 };
 
+export type ActiveSequence = {
+  current: number;
+  total: number;
+  current_label: string;
+  done: boolean;
+  stages: { index: number; label: string; done: boolean; active: boolean }[];
+};
+
 export type FleetState = {
   t: number;
   mode: "sitl" | "internal";
   sitl_connected_count: number;
   active_formation: Formation | null;
   active_mission: ActiveMission | null;
+  active_sequence: ActiveSequence | null;
   targets: SarTarget[];
   drones: Drone[];
   messages: TsgMsg[];

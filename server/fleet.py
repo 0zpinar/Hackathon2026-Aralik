@@ -109,6 +109,10 @@ class FleetManager:
         self.active_mission: dict[str, Any] | None = None
         self.targets: list[dict[str, Any]] = []
         self._mission_started_at: float = 0.0
+        self.sequence: list[dict[str, Any]] = []
+        self.seq_idx: int = 0
+        self._stage_started_at: float = 0.0
+        self._stage_arrived_at: float | None = None
         self.messages: list[dict[str, Any]] = []
         self.sitl_logs: list[dict[str, Any]] = []
         self._msg_id = 1
@@ -163,6 +167,10 @@ class FleetManager:
         self.active_mission = None
         self.targets = []
         self._mission_started_at = 0.0
+        self.sequence = []
+        self.seq_idx = 0
+        self._stage_started_at = 0.0
+        self._stage_arrived_at = None
         self.messages = []
         self.sitl_logs = []
         self._msg_id = 1
@@ -211,7 +219,23 @@ class FleetManager:
         return msg
 
     def apply_plan(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
-        """Onaylı LangGraph + TSG v2 planını filoya (ve SITL'e) uygular."""
+        """Onaylı LangGraph + TSG v2 planını (veya çok aşamalı zinciri) filoya uygular."""
+        if not plan.get("approved"):
+            return []
+        seq = plan.get("sequence")
+        if seq and isinstance(seq, list) and len(seq) >= 2:
+            self.sequence = seq
+            self.seq_idx = 0
+            self._stage_started_at = self.t
+            self._stage_arrived_at = None
+            return self._apply_stage(seq[0]["plan"])
+        self.sequence = []
+        self.seq_idx = 0
+        self._stage_started_at = self.t
+        self._stage_arrived_at = None
+        return self._apply_stage(plan)
+
+    def _apply_stage(self, plan: dict[str, Any]) -> list[dict[str, Any]]:
         emitted: list[dict[str, Any]] = []
         if not plan.get("approved"):
             return emitted
@@ -319,6 +343,32 @@ class FleetManager:
                     peer_id = ((int(tgt["found_by"] or 1)) % len(self.drones)) + 1
                     self._emit_tsg(f"U{peer_id}>* ACK @HEDEF{tgt['id']}")
 
+    def _tick_sequence(self) -> None:
+        if not self.sequence:
+            return
+        cur = self.sequence[self.seq_idx]
+        elapsed = self.t - self._stage_started_at
+        is_last = self.seq_idx >= len(self.sequence) - 1
+
+        if cur.get("kind") == "mission":
+            if not is_last and elapsed >= float(cur.get("hold_s", 12.0)):
+                self.seq_idx += 1
+                self._stage_started_at = self.t
+                self._stage_arrived_at = None
+                self._apply_stage(self.sequence[self.seq_idx]["plan"])
+            return
+
+        # Statik formasyon / GOTO / HOLD / RTL aşaması
+        settled = all(d.arrived_sent or d.state != "moving" for d in self.drones)
+        if settled or elapsed >= 22.0:
+            if self._stage_arrived_at is None:
+                self._stage_arrived_at = self.t
+            if not is_last and (self.t - self._stage_arrived_at) >= float(cur.get("hold_s", 3.5)):
+                self.seq_idx += 1
+                self._stage_started_at = self.t
+                self._stage_arrived_at = None
+                self._apply_stage(self.sequence[self.seq_idx]["plan"])
+
     def step(self, dt: float) -> None:
         self.t += dt
         if self.mode == "sitl" and self._sitl:
@@ -338,6 +388,7 @@ class FleetManager:
                     d.trail.append([round(d.x, 1), round(d.y, 1), round(d.z, 1)])
                     d.trail = d.trail[-50:]
             self._update_sar_targets()
+            self._tick_sequence()
             return
 
         # Dahili pürüzsüz 3D quadcopter fiziği (geliştirme ve SITL yedeği)
@@ -385,6 +436,7 @@ class FleetManager:
                 d.trail.append([round(d.x, 1), round(d.y, 1), round(d.z, 1)])
                 d.trail = d.trail[-55:]
         self._update_sar_targets()
+        self._tick_sequence()
 
     def snapshot(self) -> dict[str, Any]:
         mission_snap = None
@@ -400,12 +452,32 @@ class FleetManager:
                 "total_targets": len(self.targets),
                 "coverage_pct": min(100, int(elapsed * 4.2)) if self.active_mission.get("type") == "SAR" else None,
             }
+        seq_snap = None
+        if self.sequence:
+            is_last = self.seq_idx >= len(self.sequence) - 1
+            cur = self.sequence[self.seq_idx]
+            seq_snap = {
+                "current": self.seq_idx + 1,
+                "total": len(self.sequence),
+                "current_label": cur["label"],
+                "done": bool(is_last and self._stage_arrived_at is not None),
+                "stages": [
+                    {
+                        "index": s["index"],
+                        "label": s["label"],
+                        "done": i < self.seq_idx or (is_last and i == self.seq_idx and self._stage_arrived_at is not None),
+                        "active": i == self.seq_idx,
+                    }
+                    for i, s in enumerate(self.sequence)
+                ],
+            }
         return {
             "t": round(self.t, 1),
             "mode": self.mode,
             "sitl_connected_count": sum(1 for d in self.drones if d.sitl_connected),
             "active_formation": self.active_formation,
             "active_mission": mission_snap,
+            "active_sequence": seq_snap,
             "targets": [tg for tg in self.targets if tg["status"] != "hidden"],
             "drones": [
                 {

@@ -891,7 +891,77 @@ def _build_graph():
 GRAPH = _build_graph()
 
 
-def run_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dict[str, Any] | None) -> dict[str, Any]:
+_SEQ_SPLIT_RE = re.compile(
+    r"(?:\s*[,;]\s*|\s+)(?:ve\s+)?(?:daha\s+sonra|sonrasında|ardından|akabinde|sonra)(?:\s+da)?\s+|\s*(?:;|->|→)\s*",
+    re.I,
+)
+_LEADING_SEQ_RE = re.compile(r"^(?:(?:ilk\s+olarak|öncelikle|önce|ve|sonra)\s+)+", re.I)
+
+_SHAPE_LABELS_TR = {
+    "TRIANGLE": "Üçgen",
+    "CIRCLE": "Daire",
+    "SQUARE": "Kare",
+    "LINE": "Çizgi",
+    "VFORM": "V Formasyonu",
+}
+_MISSION_LABELS_TR = {
+    "SAR": "Arama-Kurtarma",
+    "PATROL": "Çevre Devriyesi",
+    "DISPERSE": "Keşif Yayılımı",
+}
+
+
+def _split_sequence(user_text: str) -> list[str]:
+    """'Önce X sonra Y ardından Z' gibi zincirli Türkçe komutları adımlara böler."""
+    raw = user_text.strip()
+    if not _SEQ_SPLIT_RE.search(raw):
+        return [raw]
+    parts: list[str] = []
+    for chunk in _SEQ_SPLIT_RE.split(raw):
+        c = _LEADING_SEQ_RE.sub("", chunk.strip().strip(",.")).strip()
+        if c:
+            parts.append(c)
+    return parts[:5] if len(parts) >= 2 else [raw]
+
+
+def _stage_label(sp: dict[str, Any]) -> str:
+    it = sp.get("intent") or {}
+    kind = it.get("kind")
+    if kind == "formation":
+        return _SHAPE_LABELS_TR.get(it.get("shape") or "", it.get("shape") or "Formasyon")
+    if kind == "mission":
+        return _MISSION_LABELS_TR.get(it.get("mission") or "", it.get("mission") or "Görev")
+    if kind == "repair_rtl":
+        return "Formasyon Onarımı"
+    if kind == "rtl":
+        return "Üsse Dönüş"
+    if kind == "hold":
+        return "Bekle"
+    if kind == "goto":
+        return f"İHA-{it.get('target_drone') or 1} Rota"
+    return sp.get("user_text", "Adım")
+
+
+def _simulate_end_drones(drones: list[dict[str, Any]], sp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bir aşama bittiğinde İHA'ların ulaşacağı konumları bir sonraki aşama planı için öngörür."""
+    by_id = {d["id"]: dict(d) for d in drones}
+    for a in sp.get("assignments") or []:
+        uid = int(a["drone"])
+        if uid not in by_id:
+            continue
+        act = a.get("action")
+        if act in ("GOTO", "SCAN") and a.get("x") is not None and a.get("y") is not None:
+            by_id[uid]["x"] = float(a["x"])
+            by_id[uid]["y"] = float(a["y"])
+            if a.get("alt") is not None:
+                by_id[uid]["z"] = float(a["alt"])
+            by_id[uid]["state"] = "hover"
+        elif act == "RTL":
+            by_id[uid]["state"] = "landed"
+    return [by_id[d["id"]] for d in drones]
+
+
+def _run_single_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dict[str, Any] | None) -> dict[str, Any]:
     t0 = time.perf_counter()
     out = GRAPH.invoke({
         "user_text": user_text,
@@ -914,4 +984,141 @@ def run_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dic
         "sentences": out["analyzed"],
         "safety": out["safety"],
         "trace": out["trace"],
+    }
+
+
+def run_plan(user_text: str, drones: list[dict[str, Any]], active_formation: dict[str, Any] | None) -> dict[str, Any]:
+    parts = _split_sequence(user_text)
+    if len(parts) <= 1:
+        return _run_single_plan(user_text, drones, active_formation)
+
+    t0 = time.perf_counter()
+    sim_drones = [dict(d) for d in drones]
+    sim_form = active_formation
+    stages: list[dict[str, Any]] = []
+    all_sentences: list[dict[str, Any]] = []
+    sources: list[str] = []
+
+    for idx, part in enumerate(parts, start=1):
+        sp = _run_single_plan(part, sim_drones, sim_form)
+        sources.append(sp["llm_source"])
+        if not sp["approved"]:
+            is_unsup = sp["intent"].get("kind") == "unsupported"
+            err_msg = (sp["safety"].get("errors") or [sp["summary"]])[0]
+            fail_node = "reject_unsupported" if is_unsup else "verify_safety"
+            fail_title = "2. Yetenek Sınırı" if is_unsup else "5. Emniyet Kapısı"
+            fail_detail = (
+                f"Zincir Adım {idx}/{len(parts)} (“{part}”) desteklenmiyor — tüm zincir iptal edildi: {err_msg}"
+                if is_unsup
+                else f"Zincir Adım {idx}/{len(parts)} (“{part}”) REDDEDİLDİ — tüm zincir durduruldu: {err_msg}"
+            )
+            trace = [
+                {
+                    "node": "parse_intent",
+                    "title": "1. Niyet Çözümleyici",
+                    "status": "rejected" if is_unsup else "ok",
+                    "source": sp["llm_source"],
+                    "detail": f"{len(parts)} aşamalı görev zinciri çözümlendi; Adım {idx} (“{part}”) başarısız.",
+                    "data": {"parts": parts, "failed_step": idx},
+                },
+                {
+                    "node": fail_node,
+                    "title": fail_title,
+                    "status": "rejected",
+                    "detail": fail_detail,
+                    "data": sp["safety"],
+                },
+            ]
+            return {
+                "user_text": user_text,
+                "approved": False,
+                "summary": fail_detail,
+                "llm_source": sp["llm_source"],
+                "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "intent": {"kind": "unsupported" if is_unsup else "sequence", "steps": parts},
+                "selected_ids": [],
+                "standby_ids": [d["id"] for d in drones],
+                "assignments": [],
+                "new_formation": active_formation,
+                "new_mission": None,
+                "sentences": [],
+                "safety": sp["safety"],
+                "trace": trace,
+            }
+
+        lbl = _stage_label(sp)
+        is_mission = sp["intent"].get("kind") == "mission"
+        stages.append({
+            "index": idx,
+            "text": part,
+            "label": lbl,
+            "kind": sp["intent"].get("kind"),
+            "hold_s": 12.0 if is_mission else 3.5,
+            "plan": sp,
+        })
+        all_sentences.extend(sp["sentences"])
+        sim_drones = _simulate_end_drones(sim_drones, sp)
+        sim_form = sp["new_formation"]
+
+    chain_labels = " → ".join(s["label"] for s in stages)
+    total_air = sum(s["frame_bytes"] for s in all_sentences)
+    total_json = sum(s["json_bytes"] for s in all_sentences)
+    first_plan = stages[0]["plan"]
+    main_src = next((s for s in sources if s != "deterministik"), sources[0])
+
+    trace = [
+        {
+            "node": "parse_intent",
+            "title": "1. Niyet Çözümleyici",
+            "status": "ok",
+            "source": main_src,
+            "detail": f"{len(stages)} aşamalı görev zinciri planlandı: {chain_labels}.",
+            "data": {"steps": [s["text"] for s in stages]},
+        },
+        {
+            "node": "inspect_swarm",
+            "title": "2. Sürü Durum Analizi",
+            "status": "ok",
+            "detail": f"Tüm {len(stages)} aşama için İHA konum/batarya uyumu ve geçiş sırası doğrulandı.",
+            "data": {"selected": first_plan["selected_ids"], "standby": first_plan["standby_ids"]},
+        },
+        {
+            "node": "plan_mission",
+            "title": "3. Görev & Formasyon Planlayıcı",
+            "status": "ok",
+            "detail": f"Sıralı yürütme planı hazır: {chain_labels} (her aşama tamamlanınca sonraki otomatik başlar).",
+            "data": {"stages": [{"index": s["index"], "label": s["label"]} for s in stages]},
+        },
+        {
+            "node": "compile_tsg",
+            "title": "4. TSG v2 Gramer Derleyici",
+            "status": "ok",
+            "detail": f"{len(stages)} aşama · {len(all_sentences)} TSG v2 cümlesi derlendi · toplam {total_air} bayt (JSON olsaydı {total_json} bayt).",
+            "data": {"total_air": total_air, "total_json": total_json},
+        },
+        {
+            "node": "verify_safety",
+            "title": "5. Emniyet Kapısı",
+            "status": "ok",
+            "detail": f"{len(stages)}/{len(stages)} AŞAMA EMNİYETTEN GEÇTİ → Adım 1 ({stages[0]['label']}) SITL/MAVLink'e aktarılıyor.",
+            "data": {"ok": True, "errors": [], "checks": first_plan["safety"]["checks"]},
+        },
+    ]
+
+    return {
+        "user_text": user_text,
+        "approved": True,
+        "summary": f"{len(stages)} aşamalı görev zinciri onaylandı: {chain_labels}.",
+        "llm_source": main_src,
+        "total_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "intent": {"kind": "sequence", "steps": [s["label"] for s in stages]},
+        "selected_ids": first_plan["selected_ids"],
+        "standby_ids": first_plan["standby_ids"],
+        "assignments": first_plan["assignments"],
+        "new_formation": first_plan["new_formation"],
+        "new_mission": first_plan.get("new_mission"),
+        "sentences": all_sentences,
+        "safety": {"ok": True, "errors": [], "checks": first_plan["safety"]["checks"]},
+        "trace": trace,
+        "sequence": stages,
     }
