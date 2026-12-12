@@ -155,13 +155,17 @@ class FleetManager:
         self._sitl_proc = None
 
     def reset(self, mode: str | None = None) -> None:
+        prev_mode = self.mode
         if mode:
             self.mode = mode
-        if self._sitl:
-            self._sitl.stop()
-            self._sitl = None
-        if self.mode != "sitl":
-            self.stop_sitl_processes()
+        reuse_sitl = (prev_mode == "sitl" and self.mode == "sitl" and self._sitl is not None)
+        if not reuse_sitl:
+            if self._sitl:
+                self._sitl.stop()
+                self._sitl = None
+            if self.mode != "sitl":
+                self.stop_sitl_processes()
+
         self.t = 0.0
         self.active_formation = None
         self.active_mission = None
@@ -188,9 +192,20 @@ class FleetManager:
             for i in range(5)
         ]
         if self.mode == "sitl":
-            self._ensure_sitl_processes()
-            self._sitl = _SitlBridge(self.drones, self.sitl_logs)
-            self._sitl.start()
+            if reuse_sitl and self._sitl is not None:
+                # Mevcut canlı SITL bağlantılarını koparmadan tüm 5 İHA'yı başlangıç hattına geri uçur
+                for i, d in enumerate(self.drones):
+                    d.target = INITIAL_POSITIONS[i]
+                    d.state = "moving"
+                    d.mode = "GUIDED"
+                    d.role = "Başlangıca Dönüyor"
+                    d.arrived_sent = False
+                self._sitl.return_all_to_initial(self.sitl_logs)
+                self._sitl.sync_into(self.drones)
+            else:
+                self._ensure_sitl_processes()
+                self._sitl = _SitlBridge(self.drones, self.sitl_logs)
+                self._sitl.start()
 
     def _emit_tsg(self, text: str, role: str = "") -> dict[str, Any]:
         info = tsg.analyze(text, n_drones=len(self.drones))
@@ -421,7 +436,10 @@ class FleetManager:
                                 d.state = "landed"
                             else:
                                 d.state = "hover"
-                                self._emit_tsg(f"U{d.id}>* ARRIVED @x{round(d.x)},y{round(d.y)}")
+                                if d.role == "Başlangıca Dönüyor":
+                                    d.role = "Hazır"
+                                else:
+                                    self._emit_tsg(f"U{d.id}>* ARRIVED @x{round(d.x)},y{round(d.y)}")
                 if int(self.t * 10) % 5 == 0:
                     d.trail.append([round(d.x, 1), round(d.y, 1), round(d.z, 1)])
                     d.trail = d.trail[-50:]
@@ -568,6 +586,9 @@ class _SitlBridge:
         self._lock = threading.Lock()
         self._conns: dict[int, Any] = {}
         self._logs = sitl_logs if sitl_logs is not None else []
+        self._crashed: set[int] = set()
+        self._pending_goto: dict[int, tuple[float, float, float]] = {}
+        self._airborne: dict[int, bool] = {d.id: False for d in drones}
         self._telemetry: dict[int, dict[str, Any]] = {
             d.id: {
                 "x": d.x, "y": d.y, "z": 0.0,
@@ -632,7 +653,6 @@ class _SitlBridge:
                 last_arm_try = 0.0
                 last_takeoff_try = 0.0
                 last_stream_req = time.time()
-                airborne = False
                 takeoff_alt = INITIAL_POSITIONS[uid - 1][2]
 
                 while not self._stop.is_set():
@@ -643,11 +663,19 @@ class _SitlBridge:
                         if mtype == "HEARTBEAT":
                             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
                             mode_str = mavutil.mode_string_v10(msg)
+                            pending_after_climb: tuple[float, float, float] | None = None
                             with self._lock:
                                 self._telemetry[uid]["armed"] = armed
                                 self._telemetry[uid]["mode"] = mode_str
                                 cur_z = self._telemetry[uid]["z"]
                                 got_pos = self._telemetry[uid]["got_pos"]
+                                is_crashed = uid in self._crashed
+                                if got_pos and cur_z >= 5.0:
+                                    self._airborne[uid] = True
+                                    pending_after_climb = self._pending_goto.pop(uid, None)
+                                elif got_pos and cur_z < 2.0 and not armed:
+                                    self._airborne[uid] = False
+                                airborne = self._airborne[uid]
                             if not got_pos and now - last_stream_req > 2.5:
                                 last_stream_req = now
                                 conn.mav.command_long_send(
@@ -656,9 +684,11 @@ class _SitlBridge:
                                     0, mavutil.mavlink.MAVLINK_MSG_ID_GLOBAL_POSITION_INT,
                                     100000, 0, 0, 0, 0, 0,
                                 )
-                            if got_pos and cur_z >= 5.0:
-                                airborne = True
-                            if not armed and now - last_arm_try > 2.5:
+                            if pending_after_climb is not None and not is_crashed:
+                                self.goto(uid, *pending_after_climb)
+                            if is_crashed:
+                                pass
+                            elif not armed and now - last_arm_try > 2.5:
                                 last_arm_try = now
                                 conn.set_mode_apm("GUIDED")
                                 conn.arducopter_arm()
@@ -754,6 +784,8 @@ class _SitlBridge:
 
     def land_emergency(self, uid: int) -> None:
         with self._lock:
+            self._crashed.add(uid)
+            self._pending_goto.pop(uid, None)
             conn = self._conns.get(uid)
         if not conn:
             return
@@ -762,3 +794,23 @@ class _SitlBridge:
             self._push_log(uid, "MAV", "FAILSAFE → ACİL İNİŞ (DÜŞTÜ)")
         except Exception as e:
             log.warning("SITL U%d LAND hatası: %s", uid, e)
+
+    def return_all_to_initial(self, sitl_logs: list[dict[str, Any]]) -> None:
+        """Sıfırlamada tüm 5 SITL İHA'sını başlangıç konumlarına (INITIAL_POSITIONS) geri gönderir."""
+        immediate: list[tuple[int, float, float, float]] = []
+        with self._lock:
+            self._logs = sitl_logs
+            self._crashed.clear()
+            for idx, (ix, iy, iz) in enumerate(INITIAL_POSITIONS):
+                uid = idx + 1
+                t = self._telemetry.get(uid)
+                if t and t["connected"] and t["armed"] and t["got_pos"] and t["z"] >= 5.0:
+                    self._pending_goto.pop(uid, None)
+                    immediate.append((uid, ix, iy, iz))
+                else:
+                    # Yerde/düşmüşse önce tekrar arm+kalkış yapar, 5 m'yi geçince başlangıç noktasına uçar
+                    self._airborne[uid] = False
+                    self._pending_goto[uid] = (ix, iy, iz)
+        for uid, ix, iy, iz in immediate:
+            self.goto(uid, ix, iy, iz)
+            self._push_log(uid, "RESET", f"Başlangıç konumuna dönüyor ({ix:.0f}, {iy:.0f}, {iz:.0f}m)")

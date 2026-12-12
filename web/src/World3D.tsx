@@ -429,6 +429,9 @@ export function World3D({ fleet, camPreset }: { fleet: FleetState | null; camPre
             const pts = d.trail.map(([tx, ty, tz]) => to3D(tx, ty, tz));
             v.trail.geometry.dispose();
             v.trail.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+          } else {
+            v.trail.geometry.dispose();
+            v.trail.geometry = new THREE.BufferGeometry();
           }
 
           tmp.copy(v.mesh.position).add(new THREE.Vector3(0, 5.5, 0)).project(camera);

@@ -253,3 +253,24 @@ def test_chained_triangle_then_crash_sequence():
     assert after["active_formation"]["shape"] == "TRIANGLE"
     assert 2 not in after["active_formation"]["members"]
     assert len(after["active_formation"]["members"]) == 3
+
+
+def test_reset_restores_initial_positions_and_clears_trails_and_crashes():
+    fm = fleet.FleetManager(mode="internal")
+    p = planner.run_plan("Üçgen oluşturun", fm.snapshot()["drones"], None)
+    fm.apply_plan(p)
+    for _ in range(120):
+        fm.step(0.1)
+    fm.crash_drone(2)
+    assert fm.drones[1].state == "crashed"
+
+    fm.reset("internal")
+    snap = fm.snapshot()
+    assert snap["active_formation"] is None
+    assert snap["active_mission"] is None
+    assert snap["active_sequence"] is None
+    for i, d in enumerate(snap["drones"]):
+        ix, iy, iz = fleet.INITIAL_POSITIONS[i]
+        assert (d["x"], d["y"], d["z"]) == (ix, iy, iz)
+        assert d["state"] == "hover"
+        assert d["trail"] == []
