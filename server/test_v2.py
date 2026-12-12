@@ -1,0 +1,131 @@
+"""Konuşan İHA 2.0 — TSG v2, LangGraph planlayıcı ve filo birim testleri."""
+import os
+
+os.environ["LLM_OFF"] = "1"
+
+import fleet  # noqa: E402
+import planner  # noqa: E402
+import tsg  # noqa: E402
+
+
+def test_tsg_parse_pack_and_safety():
+    info = tsg.analyze("Y>U1 GOTO @x-45,y-26 alt=35 [pri=1]")
+    assert info["safety_ok"] is True
+    assert info["frame_bytes"] <= 10
+    assert info["json_bytes"] > info["frame_bytes"] * 10
+    assert "İHA-1" in info["tr"]
+
+    # Emniyet: 500 m irtifa reddedilmeli
+    bad_alt = tsg.analyze("Y>U1 GOTO @x0,y0 alt=500")
+    assert bad_alt["safety_ok"] is False
+    assert any("İrtifa" in e for e in bad_alt["safety_errors"])
+
+    # Emniyet: geofence dışı reddedilmeli
+    bad_geo = tsg.analyze("Y>U1 GOTO @x400,y0 alt=35")
+    assert bad_geo["safety_ok"] is False
+
+
+def test_triangle_plan_assigns_3_of_5_and_executes():
+    fm = fleet.FleetManager(mode="internal")
+    st = fm.snapshot()
+    plan = planner.run_plan("Üçgen oluşturun", st["drones"], st["active_formation"])
+    assert plan["approved"] is True
+    assert len(plan["selected_ids"]) == 3
+    assert len(plan["standby_ids"]) == 2
+    assert plan["new_formation"]["shape"] == "TRIANGLE"
+    assert len(plan["trace"]) == 5
+
+    fm.apply_plan(plan)
+    # Fizik adımlarıyla 3 İHA üçgene ulaşmalı
+    for _ in range(250):
+        fm.step(0.1)
+    after = fm.snapshot()
+    assert any(m["verb"] == "ARRIVED" for m in after["messages"])
+
+
+def test_rtl_repairs_active_triangle_automatically():
+    fm = fleet.FleetManager(mode="internal")
+    p1 = planner.run_plan("Üçgen oluşturun", fm.snapshot()["drones"], None)
+    fm.apply_plan(p1)
+    leaving = p1["selected_ids"][1]
+    p2 = planner.run_plan(f"İHA-{leaving} üsse dönsün ama üçgen bozulmasın", fm.snapshot()["drones"], fm.active_formation)
+    assert p2["approved"] is True
+    assert leaving not in p2["new_formation"]["members"]
+    assert len(p2["new_formation"]["members"]) == 3
+    assert any(s["text"].startswith(f"Y>U{leaving} RTL") for s in p2["sentences"])
+
+
+def test_safety_gate_rejects_500m_and_collision():
+    fm = fleet.FleetManager(mode="internal")
+    st = fm.snapshot()
+
+    p_alt = planner.run_plan("İHA-1 500 metreye çıksın", st["drones"], None)
+    assert p_alt["approved"] is False
+    assert any("İrtifa" in e for e in p_alt["safety"]["errors"])
+
+    p_col = planner.run_plan("Hepsi aynı noktaya gidip çarpışsın", st["drones"], None)
+    assert p_col["approved"] is False
+    assert any("Çarpışma" in e for e in p_col["safety"]["errors"])
+
+
+def test_sar_mission_scans_and_detects_targets():
+    # Yeni SCAN ve FOUND fiilleri de 8 bayt/emniyet sınırında çalışmalı
+    scan_info = tsg.analyze("Y>U1 SCAN @x-90,y-70 alt=35 [pri=1]")
+    assert scan_info["safety_ok"] is True
+    assert scan_info["frame_bytes"] == 8
+    found_info = tsg.analyze("U2>* FOUND @x-52,y18")
+    assert found_info["safety_ok"] is True
+    assert "kazazede" in found_info["tr"]
+
+    fm = fleet.FleetManager(mode="internal")
+    p = planner.run_plan("Arama kurtarma moduna geçin", fm.snapshot()["drones"], None)
+    assert p["approved"] is True
+    assert p["new_mission"]["type"] == "SAR"
+    assert len(p["selected_ids"]) == 5
+
+    fm.apply_plan(p)
+    # 30 saniyelik simülasyonda dronlar koridorları tarayıp kazazede tespit etmeli
+    for _ in range(300):
+        fm.step(0.1)
+    after = fm.snapshot()
+    assert after["active_mission"]["type"] == "SAR"
+    assert after["active_mission"]["found_count"] >= 1
+    assert any(m["verb"] == "FOUND" for m in after["messages"])
+
+
+def test_patrol_and_disperse_modes():
+    fm = fleet.FleetManager(mode="internal")
+    p_patrol = planner.run_plan("Çevre devriyesine geçin", fm.snapshot()["drones"], None)
+    assert p_patrol["approved"] is True
+    assert p_patrol["new_mission"]["type"] == "PATROL"
+    fm.apply_plan(p_patrol)
+    for _ in range(120):
+        fm.step(0.1)
+    assert all(d["scanning"] for d in fm.snapshot()["drones"])
+
+    p_disp = planner.run_plan("Keşif için sektörlere dağılın", fm.snapshot()["drones"], None)
+    assert p_disp["approved"] is True
+    assert p_disp["new_mission"]["type"] == "DISPERSE"
+
+
+def test_unsupported_commands_are_rejected_without_hallucinating():
+    fm = fleet.FleetManager(mode="internal")
+    # Önce geçerli bir üçgen kuralım; desteklenmeyen komut mevcut formasyonu bozmamalı
+    p_tri = planner.run_plan("Üçgen oluşturun", fm.snapshot()["drones"], None)
+    assert p_tri["approved"] is True
+    fm.apply_plan(p_tri)
+    before_msgs = len(fm.messages)
+
+    for bad_cmd in ("Yıldız çiz", "Kalp şekli oluşturun", "Takla atın", "Kahve yap"):
+        p = planner.run_plan(bad_cmd, fm.snapshot()["drones"], fm.active_formation)
+        assert p["approved"] is False, f"Reddedilmeliydi: {bad_cmd}"
+        assert p["intent"]["kind"] == "unsupported"
+        assert p["sentences"] == []
+        assert p["assignments"] == []
+        assert p["trace"][-1]["node"] == "reject_unsupported"
+        assert p["trace"][-1]["status"] == "rejected"
+        # apply_plan onaylanmayan planı asla uygulamamalı
+        emitted = fm.apply_plan(p)
+        assert emitted == []
+        assert fm.active_formation["shape"] == "TRIANGLE"
+        assert len(fm.messages) == before_msgs

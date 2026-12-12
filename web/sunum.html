@@ -1,225 +1,193 @@
 <!doctype html>
 <html lang="tr">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Konuşan İHA — Sunum</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Konuşan İHA 2.0 — SUPERINTELLIGENCE</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
 </head>
 <body>
-<canvas id="sky"></canvas>
-
-<nav class="top">
-  <a class="brand" href="#hero">
-    <svg viewBox="0 0 40 40" width="30" height="30" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9ac431"/><stop offset=".5" stop-color="#4fc0c8"/><stop offset="1" stop-color="#1884c8"/></linearGradient></defs><circle cx="20" cy="20" r="4" fill="url(#lg)"/><path d="M12 12a11 11 0 0 0 0 16M28 12a11 11 0 0 1 0 16" stroke="url(#lg)" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M7 7a18 18 0 0 0 0 26M33 7a18 18 0 0 1 0 26" stroke="url(#lg)" stroke-width="2.6" fill="none" stroke-linecap="round" opacity=".55"/></svg>
-    <span>Konuşan<span class="grad">-İHA</span></span>
+<header class="top">
+  <a href="#hero" class="brand pill-glass film-edge">
+    <span class="dot-lilac"></span>
+    <b>Konuşan <em>İHA</em></b>
   </a>
-  <span class="counter" id="counter">01 / 13</span>
-  <a class="pill ghost" href="/">YKİ uygulaması →</a>
-</nav>
-<div class="dots" id="dots"></div>
+  <nav class="chap pill-glass film-edge" id="chap" aria-label="Bölümler"></nav>
+  <a class="cta-top" href="/">Canlı 3D Demo <span>→</span></a>
+</header>
+<div class="progress"><i id="prog"></i></div>
 
-<main id="deck">
-
-<section id="hero" class="hero">
-  <canvas id="emblem" aria-hidden="true"></canvas>
-  <div class="wrap">
-    <p class="eyebrow r">TULPAR Advance-Up 2 · Senaryo B</p>
-    <h1 class="r">Kanal kötüleşse de<br><span class="grad">sürü konuşmaya devam eder.</span></h1>
-    <p class="lead r">Konuşan İHA; karıştırmaya dayanıklı biçimsel bir dille konuşan, YKİ’ye yalnızca gerektiğinde tek soru soran ve onunla birlikte planlayan bir arama-kurtarma sürüsüdür.</p>
-    <div class="cta r">
-      <button class="pill primary" data-demo>Canlı demoyu başlat</button>
-      <a class="pill ghost" href="#sorun">Nasıl çalışır</a>
+<!-- ============================================================ AÇILIŞ -->
+<section id="hero" class="hero" data-chap="01 Giriş">
+  <canvas id="ink"></canvas>
+  <div class="hero-center">
+    <h1 class="title blend"><span class="l1">KONUŞAN</span><span class="l2">İHA</span></h1>
+    <div class="super-wrap">
+      <span class="super-badge">made by <b>SUPERINTELLIGENCE</b></span>
     </div>
-    <p class="scroll r">KAYDIR · ← → TUŞLARI</p>
+  </div>
+  <div class="hero-foot">
+    <p class="hint pill-glass">Mürekkebi sürüklemek için imleci gezdirin · tıklayın</p>
+    <p class="scroll pill-glass">KAYDIR <span>↓</span></p>
   </div>
 </section>
 
-<section id="sorun">
-  <div class="wrap">
-    <p class="eyebrow r">01 · Sorun</p>
-    <h2 class="r">Afette telsiz kanalı <span class="grad">dar ve kirli.</span></h2>
-    <div class="cards three">
-      <article class="card r"><span class="num">01</span><h3>Altyapı çöker</h3><p>Hücresel şebeke ve internet yok. İHA’lar kendi telsiz ağıyla baş başa kalır.</p></article>
-      <article class="card r"><span class="num">02</span><h3>Kanal kirlenir</h3><p>Karıştırma ve kalabalık frekans: uzun paketler kaybolur, kanal sırası uzar, mesajın ömrü dolar.</p></article>
-      <article class="card r"><span class="num">03</span><h3>Operatör boğulur</h3><p>Her İHA ayrı soru sorarsa YKİ yetişemez. Tek İHA da belirsiz bir tespiti kendi başına doğrulayamaz.</p></article>
-    </div>
+<!-- ============================================================ 01 · PROBLEM -->
+<section class="chap-cover" data-chap="01 Giriş">
+  <div class="cover-inner reveal">
+    <span class="cover-num">01 · PROBLEM</span>
+    <h2 class="cover-title">Tek cümleyle <em>beş İHA</em> nasıl yönetilir?</h2>
+    <p class="cover-sub">Operatör koordinat girmekle uğraşmamalı; ama ham bir yapay zekâ çıktısı da asla doğrudan otopilota verilmemeli.</p>
   </div>
 </section>
 
-<section id="fikir">
-  <div class="wrap">
-    <p class="eyebrow r">02 · Fikir</p>
-    <h2 class="r">Sürü <span class="grad">konuşur, sorar, birlikte planlar.</span></h2>
-    <div class="cards three">
-      <article class="card r"><span class="num">KONUŞUR</span><h3>Yardım çağrısı ve açık artırma</h3>
-        <div class="chat" data-chat><code>U2&gt;* HELP @C3 conf=74</code><code>U1&gt;U2 BID @C3 dist=210</code><code>U3&gt;U2 BID @C3 dist=250</code><code>U2&gt;U1 GO @C3</code><code class="hot">U1&gt;* CONFIRM @C3 conf=85</code></div></article>
-      <article class="card r"><span class="num">SORAR</span><h3>Çözemediğini tek soruda</h3><p class="quote">“L3’te %65 güvenli olası kazazedeyi sürü doğrulayamadı ve yakında boş İHA yok; taramayı bölüp bir İHA gönderelim mi?”</p></article>
-      <article class="card r"><span class="num">PLANLAR</span><h3>YKİ cevabı telsizden cümle olur</h3><div class="chat"><code class="hot">Y&gt;U3 GO @L3</code></div><p>İHA-3 L3’e gider, doğrular, sonucu sürüye duyurur.</p></article>
-    </div>
+<section class="section" data-chap="01 Giriş">
+  <span class="kicker reveal">01 · Neden yeni bir ara katman gerekiyor?</span>
+  <div class="cards three">
+    <article class="card glass-pane reveal">
+      <span class="cnum">01 · MANUEL YÜK</span>
+      <h3>Tek tek waypoint dönemi bitti</h3>
+      <p>Beş drona üçgen kurdurmak için 5 ayrı koordinat, 5 ayrı irtifa ve çarpışma hesabı yapmak saniyeler içinde darboğaz yaratır.</p>
+    </article>
+    <article class="card glass-pane reveal">
+      <span class="cnum">02 · HAM LLM RİSKİ</span>
+      <h3>Serbest metin otopilotu bozar</h3>
+      <p>LLM doğrudan uçuş komutu yazarsa halüsinasyonla iki dronu aynı noktaya gönderebilir veya 500 m gibi tehlikeli irtifa verebilir.</p>
+    </article>
+    <article class="card accent film-edge reveal">
+      <span class="cnum">03 · ÇÖZÜMÜMÜZ</span>
+      <h3>LangGraph + Biçimsel Gramer + SITL</h3>
+      <p>Yapay zekâ planlar, <b>TSG v2</b> grameri ve fiziksel emniyet kapısı denetler; yalnızca onaylı komutlar gerçek <b>ArduPilot SITL</b> dronlarına gider.</p>
+    </article>
   </div>
 </section>
 
-<section id="dil">
-  <div class="wrap">
-    <p class="eyebrow r">03 · Dil</p>
-    <h2 class="r">Taktik Sürü Grameri <span class="grad">(TSG)</span></h2>
-    <div class="anat r">
-      <div class="seg s1"><code>U5&gt;*</code><small>başlık · gönderen → alıcı</small></div>
-      <div class="seg s2"><code>IF bat&gt;30 &amp; dist&lt;700</code><small>koşul · alıcı kendi durumuna göre değerlendirir</small></div>
-      <div class="seg s3"><code>THEN BID @K7</code><small>eylem · fiil + yer</small></div>
-      <div class="seg s4"><code>[pri=1 ttl=60]</code><small>meta · öncelik, ömür</small></div>
-    </div>
-    <div class="live r">
-      <div class="live-in">
-        <span class="eyebrow">Canlı ayrıştırıcı</span>
-        <input id="sent" value="U5>* IF bat>30 &amp; dist<700 THEN BID @K7 [pri=1 ttl=60]" spellcheck="false" />
-        <div class="examples"><button data-ex="Y>U2 GO @B5">Y&gt;U2 GO @B5</button><button data-ex="Y>U7 GO @B5">Y&gt;U7 GO @B5</button><button data-ex="Y>U2 GO B5">Y&gt;U2 GO B5</button><button data-ex="Y>* IF snr<0 THEN RELAY alt=60">Y&gt;* IF snr&lt;0 THEN RELAY alt=60</button></div>
-      </div>
-      <div class="live-out" id="sentOut"><p class="dim">Rust ayrıştırıcısına bağlanılıyor…</p></div>
-    </div>
+<!-- ============================================================ 02 · MİMARİ & NİYET -->
+<section class="chap-cover" data-chap="02 Mimari">
+  <div class="cover-inner reveal">
+    <span class="cover-num">02 · MİMARİ</span>
+    <h2 class="cover-title">Sohbet değil, <em>niyet</em> cümlesi.</h2>
+    <p class="cover-sub">“Üçgen oluşturun” cümlesi beş adımlı LangGraph ajan hattından geçip gerçek ArduCopter otopilot hareketine nasıl dönüşür?</p>
   </div>
 </section>
 
-<section id="bit">
-  <div class="wrap">
-    <p class="eyebrow r">04 · Bit paketleme</p>
-    <h2 class="r">Gramer bildiği için <span class="grad">az bit gönderir.</span></h2>
-    <div class="bars r" data-bars>
-      <div class="bar"><span class="lbl">JSON</span><div class="track"><i style="--w:100%" class="bad"></i></div><b>165 B</b></div>
-      <div class="bar"><span class="lbl">TSG</span><div class="track"><i style="--w:4.2%"></i></div><b class="grad">7 B</b></div>
+<section class="section" data-chap="02 Mimari">
+  <span class="kicker reveal">02 · LangGraph çoklu-ajan boru hattı</span>
+  <h2 class="mid reveal">İHA bu niyeti nasıl <em>anlayıp</em> harekete geçiyor?</h2>
+  <div class="pipeline">
+    <div class="pstep glass-pane reveal">
+      <b>01 · Niyet (Nemotron)</b>
+      <code>“Üçgen oluşturun”</code>
+      <p>Kullanıcının Türkçe emri yapılandırılmış görev niyetine (şekil=TRIANGLE, adet=3) çevrilir.</p>
     </div>
-    <div class="cards three">
-      <article class="card r"><span class="num">4 + 4 + 8 BİT</span><h3>Fiil, İHA no, hücre</h3><p>Her alan gramerin izin verdiği değer sayısı kadar bit alır.</p></article>
-      <article class="card r"><span class="num">0 BİT</span><h3>Argüman adı</h3><p>Gramer her fiilin argümanını sabitler: HELP → güven, BID → mesafe. Adı göndermeye gerek yok.</p></article>
-      <article class="card r"><span class="num">%85 KARIŞTIRMA · ~140 BPS</span><h3>9.4 sn → 0.4 sn</h3><p>Tek mesajın yayın süresi. Kanal paylaşımlı: uzun paket tüm sürünün sırasını tıkar.</p></article>
+    <div class="pstep glass-pane reveal">
+      <b>02 · Sürü Analizi</b>
+      <code>5 İHA → En uygun 3’ü</code>
+      <p>SITL’den gelen gerçek konum ve bataryaya bakılır; en yakın 3 İHA seçilir, diğer 2’si beklemede kalır.</p>
     </div>
-  </div>
-</section>
-
-<section id="lehce">
-  <div class="wrap">
-    <p class="eyebrow r">05 · Lehçeler</p>
-    <h2 class="r">Kanal kötüleşince <span class="grad">dil küçülür.</span></h2>
-    <div class="jam r">
-      <label><span class="eyebrow">Karıştırma</span><b id="jamV">%0</b></label>
-      <input type="range" id="jam" min="0" max="95" step="5" value="0" />
-      <div class="jam-stats"><span>SNR <b id="snrV">20 dB</b></span><span>HIZ <b id="rateV">2400 bps</b></span></div>
+    <div class="pstep glass-pane reveal">
+      <b>03 · Geometri Planı</b>
+      <code>35 m · 39 m · 43 m</code>
+      <p>Üçgen köşeleri ve kademeli irtifalar çapraz geçişi en aza indirecek şekilde atanır.</p>
     </div>
-    <div class="dialects r">
-      <article class="dia" data-d="tam"><span class="num">TAM · SNR ≥ 10 dB</span><code>U5&gt;* IF bat&gt;30 &amp; dist&lt;700 THEN BID @K7 [pri=1 ttl=60]</code><p>Her şey gider · 1 bayt hata düzeltme · <b>11 B</b></p></article>
-      <article class="dia" data-d="taktik"><span class="num">TAKTİK · 0–10 dB</span><code>U5&gt;* IF bat&gt;30 THEN BID @K7</code><p>Meta ve 2. koşul budanır, değerler 4 bit · 2 bayt düzeltme · <b>9 B</b></p></article>
-      <article class="dia" data-d="acil"><span class="num">ACİL · &lt; 0 dB</span><code>U5&gt;* HANDOFF @K7</code><p>Yalnız fiil + yer · 3 bayt düzeltme · <b>10 B</b></p></article>
+    <div class="pstep glass-pane reveal">
+      <b>04 · TSG v2 Derleyici</b>
+      <code>Y&gt;U1 GOTO @x-45,y-26 alt=35</code>
+      <p>Her görev 8 baytlık biçimsel TSG v2 cümlesine paketlenir (%94,6 daha küçük).</p>
     </div>
-    <p class="note r">Lehçe başlıkta yazmaz: alıcı her lehçenin çerçevesini dener, CRC-8’i tutanı kabul eder.</p>
-  </div>
-</section>
-
-<section id="emniyet">
-  <div class="wrap">
-    <p class="eyebrow r">06 · LLM emniyeti</p>
-    <h2 class="r">LLM dili yazmaz, <span class="grad">cümle önerir.</span></h2>
-    <div class="flow r">
-      <span>YKİ’nin Türkçe emri</span><i></i><span>Qwen3 4B · yerel</span><i></i><span>TSG cümlesi</span><i></i><span class="hot">Ayrıştırıcı + emniyet</span><i></i><span>Telsiz</span>
-    </div>
-    <div class="verdicts">
-      <div class="v ok r"><small>“İHA-2 B5’e gidip baksın”</small><code>Y&gt;U2 GO @B5</code><b>GEÇTİ</b></div>
-      <div class="v ok r"><small>“K7’deki tespit yanlış alarm, iptal edin”</small><code>Y&gt;* REJECT @K7</code><b>GEÇTİ</b></div>
-      <div class="v no r"><small>Var olmayan İHA</small><code>Y&gt;U7 GO @B5</code><b>REDDEDİLDİ · U7 yok</b></div>
-      <div class="v no r"><small>Aralık dışı irtifa</small><code>Y&gt;U2 RELAY alt=500</code><b>REDDEDİLDİ · 20–120 m</b></div>
+    <div class="pstep accent film-edge reveal">
+      <b>05 · Emniyet &amp; SITL</b>
+      <code>15–120 m · ≥15 m ayrım</code>
+      <p>İrtifa, geofence ve 3B çarpışma kontrolünden geçerse <b>pymavlink</b> ile gerçek SITL dronları uçar.</p>
     </div>
   </div>
 </section>
 
-<section id="kanit">
-  <div class="wrap">
-    <p class="eyebrow r">07 · Kanıt · A/B</p>
-    <h2 class="r">Karıştırma artınca <span class="grad">JSON sürüsü susuyor.</span></h2>
-    <div class="ab r" data-bars>
-      <div class="ab-col">
-        <span class="eyebrow">Mesaj teslimi</span>
-        <div class="grp"><span class="lbl">%0</span><div class="pair"><div class="bar sm"><i style="--w:81%" class="j"></i><b>%81</b></div><div class="bar sm"><i style="--w:83%"></i><b>%83</b></div></div></div>
-        <div class="grp"><span class="lbl">%50</span><div class="pair"><div class="bar sm"><i style="--w:34%" class="j"></i><b>%34</b></div><div class="bar sm"><i style="--w:84%"></i><b>%84</b></div></div></div>
-        <div class="grp"><span class="lbl">%85</span><div class="pair"><div class="bar sm"><i style="--w:0.5%" class="j"></i><b>%0</b></div><div class="bar sm"><i style="--w:74%"></i><b>%74</b></div></div></div>
-      </div>
-      <div class="ab-col">
-        <span class="eyebrow">Bulunan kazazede (/6)</span>
-        <div class="grp"><span class="lbl">%0</span><div class="pair"><div class="bar sm"><i style="--w:83.8%" class="j"></i><b>5.03</b></div><div class="bar sm"><i style="--w:85.5%"></i><b>5.13</b></div></div></div>
-        <div class="grp"><span class="lbl">%50</span><div class="pair"><div class="bar sm"><i style="--w:83.8%" class="j"></i><b>5.03</b></div><div class="bar sm"><i style="--w:83.3%"></i><b>5.00</b></div></div></div>
-        <div class="grp"><span class="lbl">%85</span><div class="pair"><div class="bar sm"><i style="--w:61.2%" class="j"></i><b>3.67</b></div><div class="bar sm"><i style="--w:85%"></i><b>5.10</b></div></div></div>
-      </div>
+<section class="section" data-chap="02 Mimari">
+  <span class="kicker reveal">02 · Gramer bitleri de belirler</span>
+  <h2 class="mid reveal">Aynı görev: <em>148 bayt</em> JSON yerine <em>8 bayt</em> TSG v2.</h2>
+  <div class="bit-grid reveal">
+    <div class="bcard"><small>KİMDEN → KİME</small><b>7 bit</b><code>Y → U1</code><span>YKİ’den İHA-1’e</span></div>
+    <div class="bcard"><small>FİİL (8 NİYET)</small><b>3 bit</b><code>GOTO</code><span>Sabit sözlük</span></div>
+    <div class="bcard"><small>KONUM (X, Y)</small><b>18 bit</b><code>@x-45,y-26</code><span>±250 m geofence</span></div>
+    <div class="bcard"><small>İRTİFA + ÖNCELİK</small><b>10 bit</b><code>alt=35 · pri=1</code><span>Kayıpsız emniyet</span></div>
+    <div class="bcard ecc film-edge"><small>KORUMA + PAD</small><b>+26 bit</b><code>CRC-8 + RS</code><span>Toplam 8 bayt (%94,6 tasarruf)</span></div>
+  </div>
+  <p class="fine reveal">İHA’lar birbirine ve YKİ’ye de aynı dille cevap verir: <code>U1&gt;* ACK @TRIANGLE</code> · <code>U1&gt;* ARRIVED @x-45,y-26</code>.</p>
+</section>
+
+<!-- ============================================================ 03 · BULUT VS AFET -->
+<section class="chap-cover" data-chap="03 Kenar AI">
+  <div class="cover-inner reveal">
+    <span class="cover-num">03 · DAYANIKLILIK</span>
+    <h2 class="cover-title">Demoda <em>Nemotron</em>, afette <em>Kenar AI</em>.</h2>
+    <p class="cover-sub">İnternet varken bulut hızı, afet anında baz istasyonu çöktüğünde aynı kodla tamamen internetsiz çalışma.</p>
+  </div>
+</section>
+
+<section class="section" data-chap="03 Kenar AI">
+  <span class="kicker reveal">03 · Üç katmanlı dayanıklı mimari</span>
+  <div class="cards three">
+    <article class="card glass-pane reveal">
+      <span class="cnum">KATMAN 1 · BULUT</span>
+      <h3>NVIDIA Nemotron API</h3>
+      <p>Hackaton demosunda yüksek doğruluklu çoklu-ajan planlaması için OpenAI-uyumlu NIM uç noktası.</p>
+    </article>
+    <article class="card glass-pane reveal">
+      <span class="cnum">KATMAN 2 · AFET / EDGE</span>
+      <h3>Yerel Nemotron / Ollama</h3>
+      <p>İnternet kesildiğinde tek URL değişikliğiyle sahadaki dizüstü veya Jetson üstünde yerel modele iner.</p>
+    </article>
+    <article class="card accent film-edge reveal">
+      <span class="cnum">KATMAN 3 · KESİNTİSİZ</span>
+      <h3>Deterministik Yedek + Emniyet</h3>
+      <p>Model hiç erişilemese bile deterministik planlayıcı ve TSG v2 emniyet kapısı 0 ms gecikmeyle sürüyü yönetir.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ============================================================ 04 · CANLI DEMO -->
+<section class="chap-cover" data-chap="04 Demo">
+  <div class="cover-inner reveal">
+    <span class="cover-num">04 · CANLI DEMO</span>
+    <h2 class="cover-title">Şimdi <em>canlı</em> 3D demo.</h2>
+    <p class="cover-sub">3D sahne görselleştirme için; konum, irtifa ve uçuş fiziği gerçek ArduPilot SITL’den geliyor.</p>
+  </div>
+</section>
+
+<section class="section" data-chap="04 Demo">
+  <span class="kicker reveal">04 · Canlıda göstereceğimiz 4 senaryo</span>
+  <ol class="watch">
+    <li class="glass-pane reveal"><b>01 · ÜÇGEN OLUŞTURUN</b>LangGraph 5 İHA’dan en uygun 3’ünü seçer; 3B dünyada gerçek üçgen formasyonu kurulur.</li>
+    <li class="glass-pane reveal"><b>02 · 5’Lİ DAİRE</b>Tüm sürü tek komutla eşit açılı daire dizilimine geçer.</li>
+    <li class="glass-pane reveal"><b>03 · OTOMATİK ONARIM</b>“İHA-2 üsse dönsün, üçgen bozulmasın” → İHA-2 RTL yapar, boştaki İHA boş köşeyi devralır.</li>
+    <li class="glass-pane reveal"><b>04 · EMNİYET KAPISI</b>“İHA-1 500 metreye çıksın” → emniyet kapısı reddeder, SITL’e tek bayt gitmez.</li>
+  </ol>
+  <div class="demo-cta reveal">
+    <a class="cta-big film-edge" href="/">Canlı 3D Demoyu Aç <span>→</span></a>
+  </div>
+</section>
+
+<!-- ============================================================ 05 · KAPANIŞ + KAR -->
+<section class="thanks" id="thanks" data-chap="05 Kapanış">
+  <canvas id="snow" aria-hidden="true"></canvas>
+  <div class="thanks-inner">
+    <span class="thanks-kicker reveal">KONUŞAN İHA 2.0 · TULPAR ADVANCE-UP 2</span>
+    <h1 class="thanks-title reveal">Dinlediğiniz için<br><em>teşekkürler.</em></h1>
+    <p class="thanks-sub reveal">Sorularınızı bekliyoruz.</p>
+    <div class="super-wrap reveal">
+      <span class="super-badge on-dark">made by <b>SUPERINTELLIGENCE</b></span>
     </div>
-    <div class="legend r"><span><i class="j"></i>JSON sürüsü</span><span><i></i>TSG sürüsü</span><span class="dim">%85’te JSON sürüsünün 30 görevinden 27’si bitmedi · TSG 0</span></div>
-    <p class="note r">30 senaryo, aynı tohumlar. Simülasyon: analitik kanal modeli, Gilbert-Elliott patlamalı kayıp. JSON’da hata düzeltme yok.</p>
-  </div>
-</section>
-
-<section id="soru">
-  <div class="wrap">
-    <p class="eyebrow r">08 · Kanıt · Soru sayısı</p>
-    <h2 class="r">Önce sürü çözer, <span class="grad">sonra tek soru sorar.</span></h2>
-    <div class="cards three big">
-      <article class="card r"><span class="num">HER İHA AYRI SORAR</span><b class="n bad" data-count="5.0">5.0</b><p>YKİ’ye soru / görev · 5.06 kazazede</p></article>
-      <article class="card r glow"><span class="num">KONUŞAN İHA</span><b class="n grad" data-count="0.9">0.9</b><p>YKİ’ye soru / görev · 5.05 kazazede</p></article>
-      <article class="card r"><span class="num">HİÇ SORMAYAN</span><b class="n" data-count="0">0</b><p>soru · ama 4.80 kazazede</p></article>
+    <div class="thanks-cta reveal">
+      <a class="pill light" href="/">Canlı 3D Demo <span>→</span></a>
+      <a class="pill ghost-dark" href="#hero">Başa dön ↑</a>
     </div>
-    <p class="lead r">Aynı başarı, yaklaşık <span class="grad">5 kat az soru.</span></p>
-    <p class="note r">100 senaryo, simüle operatör (soru başına 15 sn). Yanlış onay sayısında fark yok (0.83 / 0.82).</p>
+    <p class="thanks-credit reveal">SUPERINTELLIGENCE · Alper · Ahmet · Hasan</p>
   </div>
 </section>
 
-<section id="demo">
-  <div class="wrap">
-    <p class="eyebrow r">09 · Canlı demo</p>
-    <h2 class="r">6 sahne, aynı senaryo, <span class="grad">ikiz JSON sürüsüyle.</span></h2>
-    <ol class="timeline">
-      <li class="r"><span>0:00</span><b>Temiz kanal</b><p>Yardım çağrısı, teklif, doğrulama. TAM lehçe.</p></li>
-      <li class="r"><span>1:50</span><b>Karıştırma %50</b><p>TAKTİK lehçe; JSON ikizin mesajları sırada ölüyor.</p></li>
-      <li class="r"><span>3:00</span><b>Karıştırma %85</b><p>ACİL mikro-sözdizimi; JSON ikiz susuyor.</p></li>
-      <li class="r"><span>4:10</span><b>YKİ bağlantısı koptu</b><p>Sürü kendi başına devam ediyor, soruları bekletiyor.</p></li>
-      <li class="r"><span>5:20</span><b>Bağlantı döndü</b><p>Aracı LLM tek soru soruyor; cevap telsizden cümle olarak gidiyor.</p></li>
-      <li class="r"><span>7:00</span><b>Sonuç</b><p>A/B paneli ve dil röntgeni: AST, bit alanları, “Emniyet: GEÇTİ”.</p></li>
-    </ol>
-    <div class="cta r"><button class="pill primary" data-demo>Demoyu başlat ve YKİ’ye geç</button><span class="dim mono">simülasyon saati · ekranda ×4–×8 hızlı</span></div>
-  </div>
-</section>
-
-<section id="mimari">
-  <div class="wrap">
-    <p class="eyebrow r">10 · Mimari</p>
-    <h2 class="r">Rust çekirdek, ince Python, <span class="grad">yerel LLM.</span></h2>
-    <div class="arch">
-      <div class="stack">
-        <div class="layer rust r"><span class="num">RUST ÇEKİRDEK · PYO3</span><p>Simülasyon · TSG gramer ve AST · bit paketleme · CRC-8 + Reed-Solomon · karıştırmalı kanal</p></div>
-        <div class="layer r"><span class="num">PYTHON</span><p>FastAPI + WebSocket · LangGraph aracı (YKİ’ye sor, bekle, uygula) · Ollama Qwen3 4B</p></div>
-        <div class="layer r"><span class="num">REACT + MAPLIBRE</span><p>2D/3D harita, konuşma baloncukları, dil röntgeni · internetsiz harita önbelleği</p></div>
-      </div>
-      <article class="card r why"><span class="num">NEDEN RUST</span><b class="n grad">0.93 ms</b><p>1000 İHA’lık sürüde bir simülasyon adımı.</p><p>Telsizden gelen bayt ayrıştırılırken bellek hatası yok; emniyet kuralları tiplerde.</p><p>Aynı çekirdek İHA üstüne taşınabilir (sonraki iş).</p></article>
-    </div>
-  </div>
-</section>
-
-<section id="sinir">
-  <div class="wrap">
-    <p class="eyebrow r">11 · Dürüst sınırlar</p>
-    <h2 class="r">Bugün simülasyon, <span class="grad">yarın telsiz.</span></h2>
-    <div class="cards three">
-      <article class="card r"><span class="num">BUGÜN</span><ul><li>Kanal analitik bir model, gerçek ölçüm değil.</li><li>Tespit soyut bir güven değeri.</li><li>Tek bölge (Antakya), 5 İHA.</li><li>JSON karşılaştırmasında hata düzeltme yok.</li></ul></article>
-      <article class="card r"><span class="num">SONRAKİ ADIM</span><ul><li>MAVLink TUNNEL zarfı.</li><li>Gerçek telsizle (SiK / LoRa) ölçüm.</li><li>Rust çekirdeği İHA üstünde.</li><li>Senaryoyu AFAD ekipleriyle doğrulama.</li></ul></article>
-      <article class="card r"><span class="num">LİTERATÜRDEN FARK</span><p>En yakın çalışma: Bologna Üniv., merkeziyetsiz LLM sürüsü ve kişi sayımı (arXiv 2610.01569).</p><p>Biz: biçimsel dil + karıştırma dayanıklılığı + YKİ’ye tek soru. “Dünyada ilk” demiyoruz.</p></article>
-    </div>
-  </div>
-</section>
-
-<section id="son" class="hero end">
-  <div class="wrap">
-    <p class="eyebrow r">Konuşan İHA</p>
-    <h1 class="r">Sorularınızı<br><span class="grad">bekliyoruz.</span></h1>
-    <p class="lead r">Açık kaynak · [repo bağlantısı] · [Takım adı] · Alper · Ahmet · Hasan</p>
-    <div class="cta r"><button class="pill primary" data-demo>Canlı demo</button><a class="pill ghost" href="#hero">Başa dön</a></div>
-  </div>
-</section>
-
-</main>
 <script type="module" src="/src/sunum.ts"></script>
 </body>
 </html>

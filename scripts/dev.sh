@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Konuşan İHA — her şeyi tek komutla kur ve başlat.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-[ -d .venv ] || uv venv -p 3.12 .venv
-uv pip install -p .venv -q maturin fastapi "uvicorn[standard]" httpx langgraph pytest
-VIRTUAL_ENV=$PWD/.venv .venv/bin/maturin develop --release -m core/Cargo.toml
-ollama list | grep -q qwen3:4b || ollama pull qwen3:4b
-(cd web && npm install --silent && npx vite build)
-exec .venv/bin/uvicorn app:app --app-dir server --port 8000
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+PORT="${PORT:-8002}"
+SIM="${SIM:-internal}"
+echo "Konuşan İHA 2.0 başlatılıyor → http://127.0.0.1:${PORT} (SIM=${SIM})"
+exec env SIM="$SIM" .venv/bin/python -m uvicorn app:app --app-dir server --port "$PORT"

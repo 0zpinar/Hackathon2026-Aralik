@@ -1,13 +1,13 @@
-# Python
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
-# Rust
-core/target/
-# Web
-web/node_modules/
+.ruff_cache/
+node_modules/
 web/dist/
-# İnternetsiz harita önbelleği: .venv/bin/python server/mapcache.py ile yeniden indirilir
-data/mapcache/
-.DS_Store
 .env
+.env.*
+!.env.example
+sitl_runs/
+*.log
+.DS_Store

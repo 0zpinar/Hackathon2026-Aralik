@@ -1,25 +1,22 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { resolve } from "path";
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    port: 5174,
+    proxy: {
+      "/api": "http://127.0.0.1:8002",
+      "/ws": { target: "ws://127.0.0.1:8002", ws: true },
+    },
+  },
   build: {
     rollupOptions: {
       input: {
-        main: "index.html",
-        yki: "yki.html",
-        sunum: "sunum.html",
-        sade: "sade.html",
-        sunumSade: "sunum-sade.html",
+        main: resolve(__dirname, "index.html"),
+        sunum: resolve(__dirname, "sunum.html"),
       },
-    },
-  },
-  server: {
-    port: 5173,
-    proxy: {
-      "/api": "http://127.0.0.1:8000",
-      "/map": "http://127.0.0.1:8000",
-      "/ws": { target: "ws://127.0.0.1:8000", ws: true },
     },
   },
 });

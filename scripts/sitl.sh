@@ -1,62 +1,52 @@
 #!/usr/bin/env bash
-# Konuşan İHA — 5 ArduCopter SITL örneğini ayrı çalışma klasörlerinde başlatır.
-# Kullanım:
-#   scripts/sitl.sh                 # 5 SITL örneği açar (TCP 5760..5800)
-#   SIM=sitl SITL_ATTACH=1 .venv/bin/uvicorn app:app --app-dir server --port 8000
+# 5x ArduPilot SITL (arducopter) örneğini ayrı dizinlerde TCP 5760..5800 portlarında başlatır.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
-ARDUCOPTER="${SITL_BIN:-$HOME/ardupilot/build/sitl/bin/arducopter}"
-DEFAULTS="${SITL_DEFAULTS:-$HOME/ardupilot/Tools/autotest/default_params/copter.parm}"
-SPEEDUP="${SITL_SPEEDUP:-1}"
-N_DRONES="${SITL_N:-5}"
+BIN="${ARDUPILOT_BIN:-$HOME/ardupilot/build/sitl/bin/arducopter}"
+PARM="${ARDUPILOT_PARM:-$HOME/ardupilot/Tools/autotest/default_params/copter.parm}"
+HOME_LAT="${SITL_HOME_LAT:-36.1985}"
+HOME_LON="${SITL_HOME_LON:-36.1525}"
+RUN_DIR="$(cd "$(dirname "$0")/.." && pwd)/sitl_runs"
 
-if [ ! -x "$ARDUCOPTER" ]; then
-  echo "Hata: ArduCopter SITL ikilisi bulunamadı: $ARDUCOPTER" >&2
-  echo "SITL_BIN ortam değişkeniyle yolu belirtebilirsiniz." >&2
+if [[ ! -x "$BIN" ]]; then
+  echo "HATA: ArduCopter SITL bulunamadı: $BIN"
+  echo "ARDUPILOT_BIN ortam değişkeniyle yolu belirtebilirsiniz."
   exit 1
 fi
 
+mkdir -p "$RUN_DIR"
+
+# Sürü simülasyonu için hızlı arm + çevik GUIDED uçuş parametre katmanı
+SWARM_PARM="$RUN_DIR/swarm.parm"
+cat > "$SWARM_PARM" <<'EOF'
+ARMING_CHECK 0
+FS_GCS_ENABLE 0
+WPNAV_SPEED 1500
+WPNAV_SPEED_UP 500
+WPNAV_SPEED_DN 350
+RTL_ALT 3000
+EOF
+
 PIDS=()
 cleanup() {
-  echo ""
-  echo "SITL süreçleri kapatılıyor..."
-  for pid in "${PIDS[@]:-}"; do
-    kill "$pid" 2>/dev/null || true
-  done
+  echo "SITL örnekleri kapatılıyor..."
+  for pid in "${PIDS[@]:-}"; do kill "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT INT TERM
 
-# Orijin: Antakya (36.1985, 36.1525), YKİ (-30, -30), İHA i konumu (-30 + 8*i, -30)
-LAT0=36.1985
-LON0=36.1525
-
-for ((i = 0; i < N_DRONES; i++)); do
-  WDIR="data/sitl/iha_${i}"
-  mkdir -p "$WDIR"
-  HOME_COORD=$(python3 -c "
-import math
-lat0, lon0 = ${LAT0}, ${LON0}
-x, y = -30.0 + 8.0 * ${i}, -30.0
-lat = lat0 + y / 111320.0
-lon = lon0 + x / (111320.0 * math.cos(math.radians(lat0)))
-print(f'{lat:.7f},{lon:.7f},90,0')
-")
-  PORT=$((5760 + 10 * i))
-  echo "İHA-$((i + 1)) başlatılıyor → TCP 127.0.0.1:${PORT} (home=${HOME_COORD}, klasör=${WDIR})"
+for i in 0 1 2 3 4; do
+  d="$RUN_DIR/u$((i+1))"
+  mkdir -p "$d"
+  # Her İHA'yı 35 m aralıkla güney başlangıç hattına yerleştir (-70, -35, 0, +35, +70 m; y ≈ -95 m)
+  lon=$(python3 -c "print(f'{$HOME_LON + ($i - 2) * 0.000389:.7f}')")
+  lat=$(python3 -c "print(f'{$HOME_LAT - 0.000853:.7f}')")
+  echo "İHA-$((i+1)) başlatılıyor → TCP $((5760 + 10*i)) ($lat, $lon)"
   (
-    cd "$WDIR"
-    if [ -f "$DEFAULTS" ]; then
-      exec "$ARDUCOPTER" -w --model + --speedup "$SPEEDUP" --defaults "$DEFAULTS" --home "$HOME_COORD" "-I${i}" >sitl.log 2>&1
-    else
-      exec "$ARDUCOPTER" -w --model + --speedup "$SPEEDUP" --home "$HOME_COORD" "-I${i}" >sitl.log 2>&1
-    fi
+    cd "$d"
+    "$BIN" -w --model + --speedup 1 --defaults "$PARM,$SWARM_PARM" --home "${lat},${lon},90,0" -I"$i" >"sitl.log" 2>&1
   ) &
   PIDS+=($!)
 done
 
-echo ""
-echo "${N_DRONES} ArduCopter SITL örneği çalışıyor (GPS/EKF ısınması ~90 sn)."
-echo "Sunucuyu bağlamak için başka bir uçbirimde:"
-echo "  SIM=sitl SITL_ATTACH=1 .venv/bin/uvicorn app:app --app-dir server --port 8000"
+echo "5× ArduPilot SITL çalışıyor (TCP 5760, 5770, 5780, 5790, 5800). Durdurmak için Ctrl+C."
 wait
