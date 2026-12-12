@@ -146,5 +146,5 @@ const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting &
 $$(".reveal").forEach((r) => io.observe(r));
 
 addEventListener("keydown", (e) => {
-  if (/^[1-5]$/.test(e.key)) return goChapter(Number(e.key) - 1);
+  if (/^[1-9]$/.test(e.key)) return goChapter(Number(e.key) - 1);
 });
