@@ -9,14 +9,34 @@ from __future__ import annotations
 import logging
 import math
 import os
+import signal
+import socket
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import tsg
 
 log = logging.getLogger("fleet")
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+SITL_SCRIPT = ROOT_DIR / "scripts" / "sitl.sh"
+DEFAULT_SITL_BIN = Path(os.getenv("ARDUPILOT_BIN", str(Path.home() / "ardupilot/build/sitl/bin/arducopter")))
+
+
+def sitl_binary_available() -> bool:
+    return DEFAULT_SITL_BIN.is_file() and os.access(DEFAULT_SITL_BIN, os.X_OK)
+
+
+def _port_open(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.3):
+            return True
+    except OSError:
+        return False
 
 HOME_LAT = float(os.getenv("SITL_HOME_LAT", "36.1985"))
 HOME_LON = float(os.getenv("SITL_HOME_LON", "36.1525"))
@@ -75,6 +95,8 @@ class DroneState:
     sitl_connected: bool = False
     sitl_armed: bool = False
     sitl_port: int = 5760
+    lat: float = HOME_LAT
+    lon: float = HOME_LON
     trail: list[list[float]] = field(default_factory=list)
 
 
@@ -88,9 +110,45 @@ class FleetManager:
         self.targets: list[dict[str, Any]] = []
         self._mission_started_at: float = 0.0
         self.messages: list[dict[str, Any]] = []
+        self.sitl_logs: list[dict[str, Any]] = []
         self._msg_id = 1
         self._sitl: _SitlBridge | None = None
+        self._sitl_proc: subprocess.Popen | None = None
         self.reset(mode)
+
+    def _ensure_sitl_processes(self) -> None:
+        """SITL portları (5760) açık değilse 5x ArduPilot SITL sürecini otomatik başlatır."""
+        if _port_open(5760):
+            return
+        if self._sitl_proc and self._sitl_proc.poll() is None:
+            return
+        if not sitl_binary_available() or not SITL_SCRIPT.is_file():
+            log.warning("ArduPilot SITL ikili dosyası bulunamadı: %s", DEFAULT_SITL_BIN)
+            return
+        log.info("5× ArduPilot SITL otomatik başlatılıyor: %s", SITL_SCRIPT)
+        self._sitl_proc = subprocess.Popen(
+            ["bash", str(SITL_SCRIPT)],
+            cwd=str(ROOT_DIR),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def stop_sitl_processes(self) -> None:
+        if self._sitl:
+            self._sitl.stop()
+            self._sitl = None
+        if self._sitl_proc and self._sitl_proc.poll() is None:
+            log.info("Yönetilen 5× ArduPilot SITL süreçleri kapatılıyor...")
+            try:
+                os.killpg(os.getpgid(self._sitl_proc.pid), signal.SIGTERM)
+                self._sitl_proc.wait(timeout=3.0)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(self._sitl_proc.pid), signal.SIGKILL)
+                except Exception:
+                    pass
+        self._sitl_proc = None
 
     def reset(self, mode: str | None = None) -> None:
         if mode:
@@ -98,12 +156,15 @@ class FleetManager:
         if self._sitl:
             self._sitl.stop()
             self._sitl = None
+        if self.mode != "sitl":
+            self.stop_sitl_processes()
         self.t = 0.0
         self.active_formation = None
         self.active_mission = None
         self.targets = []
         self._mission_started_at = 0.0
         self.messages = []
+        self.sitl_logs = []
         self._msg_id = 1
         self.drones = [
             DroneState(
@@ -113,11 +174,14 @@ class FleetManager:
                 z=INITIAL_POSITIONS[i][2],
                 battery=round(98.0 - i * 2.5, 1),
                 sitl_port=5760 + 10 * i,
+                lat=meters_to_gps(INITIAL_POSITIONS[i][0], INITIAL_POSITIONS[i][1])[0],
+                lon=meters_to_gps(INITIAL_POSITIONS[i][0], INITIAL_POSITIONS[i][1])[1],
             )
             for i in range(5)
         ]
         if self.mode == "sitl":
-            self._sitl = _SitlBridge(self.drones)
+            self._ensure_sitl_processes()
+            self._sitl = _SitlBridge(self.drones, self.sitl_logs)
             self._sitl.start()
 
     def _emit_tsg(self, text: str, role: str = "") -> dict[str, Any]:
@@ -301,6 +365,7 @@ class FleetManager:
                 d.x += d.vx * dt
                 d.y += d.vy * dt
                 d.z = max(0.0, d.z + d.vz * dt)
+                d.lat, d.lon = meters_to_gps(d.x, d.y)
 
                 if dxy <= 2.2 and abs(dz) <= 1.2:
                     d.x, d.y, d.z = tx, ty, tz
@@ -361,11 +426,14 @@ class FleetManager:
                     "sitl_connected": d.sitl_connected,
                     "sitl_armed": d.sitl_armed,
                     "sitl_port": d.sitl_port,
+                    "lat": round(d.lat, 7),
+                    "lon": round(d.lon, 7),
                     "trail": d.trail,
                 }
                 for d in self.drones
             ],
             "messages": self.messages[-50:],
+            "sitl_logs": self.sitl_logs[-40:],
         }
 
 
@@ -373,13 +441,15 @@ class FleetManager:
 class _SitlBridge:
     """5× arducopter TCP (5760..5800) bağlantısı — her İHA için ayrı arka plan okuyucu."""
 
-    def __init__(self, drones: list[DroneState]) -> None:
+    def __init__(self, drones: list[DroneState], sitl_logs: list[dict[str, Any]] | None = None) -> None:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._conns: dict[int, Any] = {}
+        self._logs = sitl_logs if sitl_logs is not None else []
         self._telemetry: dict[int, dict[str, Any]] = {
             d.id: {
                 "x": d.x, "y": d.y, "z": 0.0,
+                "lat": d.lat, "lon": d.lon,
                 "vx": 0.0, "vy": 0.0, "yaw": 0.0,
                 "battery": d.battery, "mode": "INIT",
                 "connected": False, "armed": False, "got_pos": False,
@@ -387,6 +457,12 @@ class _SitlBridge:
             for d in drones
         }
         self._threads: list[threading.Thread] = []
+
+    def _push_log(self, uid: int, kind: str, text: str) -> None:
+        with self._lock:
+            self._logs.append({"t": time.strftime("%H:%M:%S"), "drone": uid, "kind": kind, "text": text})
+            if len(self._logs) > 80:
+                del self._logs[:-80]
 
     def start(self) -> None:
         for uid in sorted(self._telemetry.keys()):
@@ -418,6 +494,7 @@ class _SitlBridge:
                     self._conns[uid] = conn
                     self._telemetry[uid]["connected"] = True
                 log.info("SITL U%d kalp atışı alındı (sysid=%s)", uid, conn.target_system)
+                self._push_log(uid, "LINK", f"TCP {port} kalp atışı alındı (sysid={conn.target_system})")
 
                 # GUIDED + 10 Hz konum akışı + güvenilir arm & kalkış hazırlığı
                 conn.mav.request_data_stream_send(
@@ -480,10 +557,15 @@ class _SitlBridge:
                             with self._lock:
                                 self._telemetry[uid].update(
                                     x=x, y=y, z=max(0.0, alt),
+                                    lat=lat, lon=lon,
                                     vx=msg.vy / 100.0, vy=msg.vx / 100.0,
                                     yaw=math.radians(msg.hdg / 100.0) if msg.hdg != 65535 else 0.0,
                                     got_pos=True,
                                 )
+                        elif mtype == "STATUSTEXT":
+                            txt = str(getattr(msg, "text", "")).strip()
+                            if txt:
+                                self._push_log(uid, "AP", txt)
                         elif mtype == "SYS_STATUS" and msg.battery_remaining >= 0:
                             with self._lock:
                                 self._telemetry[uid]["battery"] = float(msg.battery_remaining)
@@ -502,6 +584,7 @@ class _SitlBridge:
                 d.sitl_armed = t["armed"]
                 if t["connected"]:
                     d.x, d.y, d.z = t["x"], t["y"], t["z"]
+                    d.lat, d.lon = t["lat"], t["lon"]
                     d.vx, d.vy, d.yaw = t["vx"], t["vy"], t["yaw"]
                     d.battery = t["battery"]
                     d.mode = t["mode"]
@@ -527,6 +610,7 @@ class _SitlBridge:
                 float(alt),
                 0, 0, 0, 0, 0, 0, 0, 0,
             )
+            self._push_log(uid, "MAV", f"GOTO ({lat:.6f}, {lon:.6f}) alt={alt:.0f}m")
         except Exception as e:
             log.warning("SITL U%d GOTO hatası: %s", uid, e)
 
@@ -537,5 +621,6 @@ class _SitlBridge:
             return
         try:
             conn.set_mode_apm("RTL")
+            self._push_log(uid, "MAV", "SET_MODE → RTL")
         except Exception as e:
             log.warning("SITL U%d RTL hatası: %s", uid, e)

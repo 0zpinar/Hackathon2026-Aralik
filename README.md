@@ -10,20 +10,17 @@ Operatörün doğal Türkçe emrini **LangGraph + NVIDIA Nemotron API** çoklu-a
 
 ## Hızlı Başlatma
 
-### 1. Dahili 3B Fizik Yedeğiyle
+Tek komut yeter — makinede ArduPilot SITL (`~/ardupilot/build/sitl/bin/arducopter`) kuruluysa **5× ArduPilot SITL otomatik başlar**, yoksa dahili 3B fizik yedeğiyle açılır:
+
 ```bash
 cp .env.example .env          # NVIDIA_API_KEY eklerseniz Nemotron API kullanılır
-scripts/dev.sh                # http://127.0.0.1:8002 (3B Demo) · /sunum (Sunum)
+scripts/dev.sh
+#  • Canlı 3B Demo : http://127.0.0.1:8002/
+#  • SITL İzleyici : http://127.0.0.1:8002/sitl
+#  • Sunum         : http://127.0.0.1:8002/sunum
 ```
 
-### 2. Gerçek 5× ArduPilot SITL ile
-```bash
-# Terminal 1: 5× arducopter (TCP 5760–5800)
-scripts/sitl.sh
-
-# Terminal 2: Sunucu (SIM=sitl)
-SIM=sitl scripts/dev.sh
-```
+Yalnız dahili 3B fizikle açmak için: `SIM=internal scripts/dev.sh`
 
 ## Test ve Derleme
 ```bash

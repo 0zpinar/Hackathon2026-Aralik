@@ -33,8 +33,12 @@ TICK = 0.1
 
 class Runtime:
     def __init__(self) -> None:
-        initial_mode = os.getenv("SIM", "internal").lower()
-        if initial_mode not in ("sitl", "internal"):
+        req = os.getenv("SIM", "auto").lower().strip()
+        if req == "auto":
+            initial_mode = "sitl" if fleet.sitl_binary_available() else "internal"
+        elif req in ("sitl", "internal"):
+            initial_mode = req
+        else:
             initial_mode = "internal"
         self.fleet = fleet.FleetManager(mode=initial_mode)
         self.clients: set[WebSocket] = set()
@@ -87,8 +91,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(sim_loop())
     yield
     task.cancel()
-    if RT.fleet._sitl:
-        RT.fleet._sitl.stop()
+    RT.fleet.stop_sitl_processes()
 
 
 app = FastAPI(title="Konuşan İHA 2.0 — SUPERINTELLIGENCE", lifespan=lifespan)
@@ -187,3 +190,8 @@ if DIST.exists():
     @app.get("/sunum")
     async def sunum():
         return FileResponse(DIST / "sunum.html")
+
+
+@app.get("/sitl")
+async def sitl_monitor():
+    return FileResponse(Path(__file__).parent / "sitl_view.html")
