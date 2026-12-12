@@ -246,10 +246,6 @@ if DIST.exists():
     async def index():
         return FileResponse(DIST / "index.html")
 
-    @app.get("/sunum")
-    async def sunum():
-        return FileResponse(DIST / "sunum.html")
-
 
 @app.get("/sitl")
 async def sitl_monitor():

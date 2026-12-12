@@ -205,8 +205,7 @@ export default function App() {
             ⚡ İHA Düşür
           </button>
           <button className="micro" onClick={() => { setPlanKey(0); post("/api/reset"); }}>Sıfırla</button>
-          <a className="micro" href="/sitl" target="_blank" rel="noreferrer" title="ArduPilot SITL canlı telemetri ve GPS radarını ayrı sekmede aç">Telemetri</a>
-          <a className="cta-mini" href="/sunum">Sunum →</a>
+          <a className="cta-mini" href="/sitl" target="_blank" rel="noreferrer" title="ArduPilot SITL canlı telemetri ve GPS radarını ayrı sekmede aç">Telemetri ↗</a>
         </div>
       </header>
 

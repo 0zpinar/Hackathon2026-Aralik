@@ -17,7 +17,6 @@ cp .env.example .env          # NVIDIA_API_KEY eklerseniz Nemotron API kullanıl
 scripts/dev.sh
 #  • Canlı 3B Demo : http://127.0.0.1:8002/
 #  • SITL İzleyici : http://127.0.0.1:8002/sitl
-#  • Sunum         : http://127.0.0.1:8002/sunum
 ```
 
 Yalnız dahili 3B fizikle açmak için: `SIM=internal scripts/dev.sh`
